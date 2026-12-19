@@ -101,6 +101,5 @@ footer { padding: 1rem; }
 #sweepCanvas { height: 300px; touch-action: none; }
 .progress { height: 3px; background: var(--panel); margin: 0 0 .25rem; }
 #sweepProgress { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
-.transport.sub { margin-top: .5rem; }
 .transport .secondary:disabled { opacity: .45; }
 .range-inputs { grid-column: span 2; display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }

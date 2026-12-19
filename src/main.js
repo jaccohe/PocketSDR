@@ -6,7 +6,7 @@ import { Radio, RtlProvider } from '@jtarrio/webrtlsdr/radio.js';
 import { FakeRtlDeviceProvider } from '@jtarrio/webrtlsdr/fakertl/fakertl.js';
 import { noise, sum, tone, modulateFM, modulateAM, wbfmSignal } from '@jtarrio/signals/sources/generators.js';
 import { Scope } from './scope.js';
-import { Sweeper, SweepView, SWEEP_RATE, BANDS, guessMode } from './sweep.js';
+import { Sweeper, SweepView, SWEEP_RATE, HOP_HZ, BANDS, guessMode } from './sweep.js';
 import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -50,6 +50,20 @@ function demoSignal() {
   );
 }
 
+// The simulated dongle can't keep up with fast retuning, so the demo sweep
+// computes each hop straight from the demo signal, at roughly a real dongle's pace.
+let demoGen = null;
+const demoI = new Float32Array(24 * 1024);
+const demoQ = new Float32Array(24 * 1024);
+let demoSample = 0;
+async function demoHop(center) {
+  demoGen ??= demoSignal();
+  demoGen(demoSample, SWEEP_RATE, center, demoI, demoQ);
+  demoSample += demoI.length;
+  await new Promise((r) => setTimeout(r, 30));
+  return sweeper.analyze(demoI, demoQ);
+}
+
 async function buildRadio(useDemo) {
   if (radio) {
     await radio.stop();
@@ -59,8 +73,7 @@ async function buildRadio(useDemo) {
   spectrum = new Spectrum(FFT_SIZE);
   sweeper = new Sweeper();
   const provider = useDemo ? new RtlProvider(new FakeRtlDeviceProvider(demoSignal())) : new RtlProvider();
-  // 40 short blocks per second make each sweep hop quicker.
-  radio = new Radio(provider, CompositeReceiver.of(demodulator, spectrum, sweeper), { buffersPerSecond: 40 });
+  radio = new Radio(provider, CompositeReceiver.of(demodulator, spectrum, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -239,7 +252,7 @@ async function ensureRadioForSweep() {
   return radio.isPlaying();
 }
 
-async function startSweep(range, refine = false) {
+async function startSweep(range) {
   if (sweeping) return;
   range ??= sweepRange();
   if (!range) {
@@ -265,33 +278,37 @@ async function startSweep(range, refine = false) {
   demodulator.setVolume(0);
   // A fixed gain keeps levels comparable between hops; auto gain would vary per hop.
   await radio.setGain(settings.autoGain ? 30 : settings.gain);
+  // Many short transfers during the sweep: each hop then only waits ~30 ms for clean samples.
+  await radio.setOptions({ buffersPerSecond: 100 });
   await radio.setSampleRate(SWEEP_RATE);
-  // Refining keeps the wide picture and only re-measures the hops in the zoomed part.
-  let first = 0;
-  let last = 0;
-  if (refine && sweepView.data && range[0] >= sweepView.start && range[1] <= sweepView.stop) {
-    first = sweepView.hopIndex(range[0]);
-    last = sweepView.hopIndex(range[1]);
-  } else {
+  // Keep the measured picture when the range doesn't change, so zooming in
+  // and starting again only refreshes what's on screen.
+  if (!sweepView.data || sweepView.start !== range[0] || sweepView.stop < range[1] || sweepView.stop - range[1] >= HOP_HZ) {
     sweepView.setRange(range[0], range[1]);
-    last = sweepView.hops - 1;
   }
   try {
-    do {
-      for (let n = first; n <= last && !sweepAbort; n++) {
-        await radio.setFrequency(Math.round(sweepView.hopCenter(n)));
-        if (sweepAbort || !radio.isPlaying()) break;
-        const db = await sweeper.capture(radio.getFrequency());
-        if (db) sweepView.putHop(n, db);
-        $('sweepProgress').style.width = `${((n - first + 1) / (last - first + 1)) * 100}%`;
-      }
-    } while (!sweepAbort && $('sweepRepeat').checked && radio.isPlaying());
+    // Only the hops that are visible are measured: zoom in and the sweep follows.
+    let n = sweepView.hopIndex(sweepView.viewStart);
+    while (!sweepAbort && radio.isPlaying()) {
+      const first = sweepView.hopIndex(sweepView.viewStart);
+      const last = sweepView.hopIndex(sweepView.viewStop - 1);
+      if (n < first || n > last) n = first;
+      const center = Math.round(sweepView.hopCenter(n));
+      await radio.setFrequency(center);
+      if (sweepAbort || !radio.isPlaying()) break;
+      const db = demo ? await demoHop(center) : await sweeper.capture(radio.getFrequency());
+      if (db) sweepView.putHop(n, db);
+      $('sweepProgress').style.width = `${((n - first + 1) / (last - first + 1)) * 100}%`;
+      n++;
+      if (n > last && !$('sweepRepeat').checked) break;
+    }
   } finally {
     sweeper.cancel();
     sweepView.hop = null;
     sweepView.dirty = true;
     $('sweepProgress').style.width = '0';
     if (radio.isPlaying()) {
+      await radio.setOptions({});
       await radio.setSampleRate(SAMPLE_RATE);
       await radio.setGain(settings.autoGain ? null : settings.gain);
       await radio.setFrequency(settings.frequency);
@@ -319,7 +336,6 @@ function updateSweepButtons() {
   $('sweepStart').textContent = sweeping ? '■ Stop sweep' : '▶ Start sweep';
   $('sweepStart').classList.toggle('active', sweeping);
   $('listenHere').disabled = selectedHz === null;
-  $('sweepVisible').disabled = sweeping || !sweepView.data;
 }
 
 function showSweepReadout(hz, level) {
@@ -369,7 +385,21 @@ function bindSweepUi() {
     $('sweepFrom').disabled = !custom;
     $('sweepTo').disabled = !custom;
   };
-  sel.addEventListener('change', syncInputs);
+  // A new range starts sweeping right away (and replaces a running sweep).
+  const restart = async () => {
+    if (sweeping) await stopSweepAndWait();
+    startSweep();
+  };
+  sel.addEventListener('change', () => {
+    syncInputs();
+    if (sel.value !== 'custom') restart();
+    else $('sweepFrom').focus();
+  });
+  for (const id of ['sweepFrom', 'sweepTo']) {
+    $(id).addEventListener('change', () => {
+      if (sweepRange()) restart();
+    });
+  }
   syncInputs();
   const r = sweepRange();
   sweepView.setRange(r[0], r[1]);
@@ -382,10 +412,6 @@ function bindSweepUi() {
   $('zoomOut').addEventListener('click', () => sweepView.zoom(0.5, selectedHz ?? undefined));
   $('zoomAll').addEventListener('click', () => sweepView.zoomAll());
   $('listenHere').addEventListener('click', listenHere);
-  $('sweepVisible').addEventListener('click', () => {
-    // Re-measure just the zoomed-in part, which is much quicker.
-    startSweep([sweepView.viewStart, sweepView.viewStop], true);
-  });
   $('sweepPeak').addEventListener('change', () => {
     sweepView.peakHold = $('sweepPeak').checked;
     if (sweepView.peakHold) sweepView.clearPeak();

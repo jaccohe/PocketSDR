@@ -98,7 +98,7 @@
 
   <div id="sweepView" hidden>
     <section class="sweep-head">
-      <div id="sweepReadout" class="readout">Kies een bereik en start de sweep.</div>
+      <div id="sweepReadout" class="readout">Kies een bereik: de sweep start meteen.</div>
       <div class="zoom-buttons">
         <button id="zoomOut" class="secondary" aria-label="Uitzoomen">&minus;</button>
         <button id="zoomIn" class="secondary" aria-label="Inzoomen">+</button>
@@ -114,9 +114,6 @@
       <button id="sweepStart" class="primary">▶ Start sweep</button>
       <button id="listenHere" class="secondary" disabled>🎧 Luister hier</button>
     </section>
-    <section class="transport sub">
-      <button id="sweepVisible" class="secondary" disabled title="Alleen het ingezoomde stuk opnieuw meten">⟳ Sweep dit stuk</button>
-    </section>
     <section class="controls">
       <label>Bereik
         <select id="sweepBand"></select>
@@ -129,7 +126,7 @@
       <label class="check"><input id="sweepPeak" type="checkbox"> Piek vasthouden (oranje lijn)</label>
     </section>
     <footer>
-      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,5 MHz over het bereik en plakt de stukken aan elkaar; een klein bereik is in enkele seconden klaar, het volledige bereik duurt een paar minuten. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek en kies <em>Luister hier</em>.</p>
+      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,8 MHz over het bereik en plakt de stukken aan elkaar. Hij meet alleen wat in beeld is: zoom in en hij ververst dat stuk veel vaker. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek en kies <em>Luister hier</em>.</p>
       <p class="hint">Zonder dongle (of op een iPhone) loopt de sweep over de demo-zenders.</p>
     </footer>
   </div>

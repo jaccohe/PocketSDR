@@ -4,13 +4,14 @@
 import { FFT } from '@jtarrio/signals/dsp/fft.js';
 import { makeBlackmanWindow } from '@jtarrio/signals/dsp/coefficients.js';
 
-export const SWEEP_RATE = 2_048_000;
+// 2.4 MS/s is the highest rate an RTL-SDR runs at without dropping samples.
+export const SWEEP_RATE = 2_400_000;
 export const SWEEP_FFT = 1024;
-export const BIN_HZ = SWEEP_RATE / SWEEP_FFT; // 2 kHz per bin
+export const BIN_HZ = SWEEP_RATE / SWEEP_FFT; // ~2.3 kHz per bin
 // Only the middle of each hop is used: the edges roll off in the dongle's filter.
 const EDGE = SWEEP_FFT / 8;
 export const USED_BINS = SWEEP_FFT - 2 * EDGE;
-export const HOP_HZ = USED_BINS * BIN_HZ; // 1.536 MHz
+export const HOP_HZ = USED_BINS * BIN_HZ; // 1.8 MHz
 
 export const BANDS = [
   { id: 'full', name: 'Volledig bereik', start: 24e6, stop: 1766e6 },
@@ -50,18 +51,21 @@ export class Sweeper {
     this.acc = new Float64Array(SWEEP_FFT);
     this.target = null;
     this.skip = 0;
+    this.skipSamples = 0;
     this.resolve = null;
   }
 
   setSampleRate() {}
 
   /** Resolves with the power spectrum (dB, DC in the middle) of the next clean block at `freq`. */
-  capture(freq, timeoutMs = 2000) {
+  capture(freq, timeoutMs = 1000) {
     this.cancel();
     return new Promise((resolve) => {
       this.target = freq;
-      // Up to two transfers were already in flight during the retune: skip them.
+      // Up to two transfers were already in flight during the retune: skip them,
+      // and at least 20 ms of samples so the tuner has settled.
       this.skip = 2;
+      this.skipSamples = 48_000;
       const timer = setTimeout(() => this.finish(null), timeoutMs);
       this.resolve = (v) => {
         clearTimeout(timer);
@@ -83,14 +87,20 @@ export class Sweeper {
 
   receiveSamples(block) {
     if (this.target === null || block.frequency !== this.target) return;
-    if (this.skip > 0) {
+    if (this.skip > 0 || this.skipSamples > 0) {
       this.skip--;
+      this.skipSamples -= block.I.length;
       return;
     }
-    const { I, Q } = block;
+    const db = this.analyze(block.I, block.Q);
+    if (db) this.finish(db);
+  }
+
+  /** Power spectrum in dB with DC in the middle, averaged over all of I/Q. */
+  analyze(I, Q) {
     const n = SWEEP_FFT;
     const segments = Math.floor(I.length / n);
-    if (segments < 1) return;
+    if (segments < 1) return null;
     const acc = this.acc;
     acc.fill(0);
     // Welch: average the power of many FFTs for a steady, low-noise result.
@@ -112,7 +122,7 @@ export class Sweeper {
     // Hide the DC spike that every RTL-SDR has at the tuned frequency.
     const fill = (out[half - 3] + out[half + 3]) / 2;
     for (let i = half - 2; i <= half + 2; i++) out[i] = fill;
-    this.finish(out);
+    return out;
   }
 }
 
@@ -324,21 +334,24 @@ export class SweepView {
     // Known bands as faint labelled areas.
     ctx.font = `${Math.round(h / 16)}px system-ui, sans-serif`;
     ctx.textBaseline = 'top';
-    let labelEnd = -Infinity;
+    // Up to three rows of labels so neighbouring bands don't hide each other.
+    const fontPx = Math.round(h / 16);
+    const rowEnd = [-Infinity, -Infinity, -Infinity];
     for (const b of LANDMARKS) {
       if (b.stop < this.viewStart || b.start > this.viewStop) continue;
       const x1 = xOf(b.start);
       const x2 = xOf(b.stop);
+      if (Math.min(w, x2) - Math.max(0, x1) < 1 && x2 - x1 >= 1) continue;
       ctx.fillStyle = 'rgba(210,153,34,0.08)';
       ctx.fillRect(x1, 0, Math.max(1, x2 - x1), h);
-      // Label only where it fits without overlapping the previous one.
-      const lx = Math.max(2, x1 + 2);
+      // Keep the label on screen, also when the band is at the very edge.
       const lw = ctx.measureText(b.name).width;
-      if (lx > labelEnd + 6 && (x2 - x1 > lw * 0.6 || span > 100e6)) {
-        ctx.fillStyle = 'rgba(210,153,34,0.7)';
-        ctx.fillText(b.name, lx, 4);
-        labelEnd = lx + lw;
-      }
+      const lx = Math.max(2, Math.min(x1 + 2, w - lw - 2));
+      const row = rowEnd.findIndex((end) => lx >= end + 6);
+      if (row < 0) continue;
+      ctx.fillStyle = 'rgba(210,153,34,0.7)';
+      ctx.fillText(b.name, lx, 4 + row * (fontPx + 3));
+      rowEnd[row] = lx + lw;
     }
 
     // Grid on round frequencies.
