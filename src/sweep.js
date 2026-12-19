@@ -15,6 +15,7 @@ export const HOP_HZ = USED_BINS * BIN_HZ; // 1.8 MHz
 
 export const BANDS = [
   { id: 'full', name: 'Volledig bereik', start: 24e6, stop: 1766e6 },
+  { id: 'cb', name: '27 MC (CB, bakkanalen)', start: 26.5e6, stop: 27.5e6 },
   { id: 'vhf', name: 'VHF (30–300 MHz)', start: 30e6, stop: 300e6 },
   { id: 'fm', name: 'FM-omroep', start: 87.5e6, stop: 108e6 },
   { id: 'air', name: 'Luchtvaart', start: 108e6, stop: 137e6 },
@@ -27,6 +28,7 @@ export const BANDS = [
 
 // Shown as labels on the sweep display so you know where you are.
 const LANDMARKS = [
+  { name: '27MC', start: 26.565e6, stop: 27.405e6 },
   { name: 'FM', start: 87.5e6, stop: 108e6 },
   { name: 'Lucht', start: 108e6, stop: 137e6 },
   { name: '2m', start: 144e6, stop: 146e6 },
@@ -40,6 +42,52 @@ const LANDMARKS = [
   { name: 'ADS-B', start: 1089e6, stop: 1091e6 },
   { name: 'GPS', start: 1574e6, stop: 1577e6 },
 ];
+
+// Marine VHF (marifoon) channels. Ships transmit on the "ship" frequency;
+// for duplex channels the coast station transmits 4.6 MHz higher.
+const SIMPLEX = new Set([6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77]);
+const SPECIAL = { 16: 'nood/aanroep', 70: 'DSC', 13: 'brug-brug', 10: 'marifoon NL', 74: 'sluizen', 77: 'jachten' };
+const MARINE_CHANNELS = (() => {
+  const out = [];
+  const add = (ch, ship) => {
+    out.push({ name: String(ch), hz: Math.round(ship * 1e6), ch, shore: false, plan: 'marine' });
+    if (!SIMPLEX.has(ch)) out.push({ name: `${ch}`, hz: Math.round((ship + 4.6) * 1e6), ch, shore: true, plan: 'marine' });
+  };
+  for (let ch = 1; ch <= 28; ch++) add(ch, 156 + 0.05 * ch);
+  for (let ch = 60; ch <= 88; ch++) add(ch, 156.025 + 0.05 * (ch - 60));
+  out.push({ name: 'AIS1', hz: 161_975_000, ch: 'AIS 1', plan: 'marine' });
+  out.push({ name: 'AIS2', hz: 162_025_000, ch: 'AIS 2', plan: 'marine' });
+  return out;
+})();
+
+// 27 MC / CB channels 1-40 (CEPT) plus 41-80 (allowed in Germany, often heard here).
+const CB_SPECIAL = { 9: 'noodkanaal', 19: 'wegkanaal/truckers' };
+const CB_CHANNELS = (() => {
+  const mhz = [26.965, 26.975, 26.985, 27.005, 27.015, 27.025, 27.035, 27.055, 27.065, 27.075,
+    27.085, 27.105, 27.115, 27.125, 27.135, 27.155, 27.165, 27.175, 27.185, 27.205,
+    27.215, 27.225, 27.255, 27.235, 27.245];
+  for (let ch = 26; ch <= 40; ch++) mhz.push(27.265 + (ch - 26) * 0.01);
+  const out = mhz.map((f, i) => ({ name: String(i + 1), hz: Math.round(f * 1e6), ch: i + 1, plan: 'cb' }));
+  for (let ch = 41; ch <= 80; ch++) out.push({ name: String(ch), hz: Math.round((26.565 + (ch - 41) * 0.01) * 1e6), ch, plan: 'cb', extra: true });
+  return out;
+})();
+
+const CHANNELS = [...CB_CHANNELS, ...MARINE_CHANNELS].sort((a, b) => a.hz - b.hz);
+
+/** The channel at a frequency (CB within 5 kHz, marine within 12.5 kHz) as { text, hz, plan }, or null. */
+export function channelAt(hz) {
+  const hits = CHANNELS.filter((c) => Math.abs(c.hz - hz) <= (c.plan === 'cb' ? 5_000 : 12_500));
+  if (!hits.length) return null;
+  hits.sort((a, b) => Math.abs(a.hz - hz) - Math.abs(b.hz - hz));
+  const c = hits[0];
+  if (c.plan === 'cb') {
+    const note = c.extra ? 'Duits kanaal' : CB_SPECIAL[c.ch];
+    return { text: `27 MC kanaal ${c.ch}${note ? ` (${note})` : ''}`, hz: c.hz, plan: 'cb' };
+  }
+  if (typeof c.ch === 'string') return { text: c.ch, hz: c.hz, plan: 'marine' };
+  const extra = [c.shore ? 'walstation' : SIMPLEX.has(c.ch) ? null : 'schip', SPECIAL[c.ch]].filter(Boolean).join(', ');
+  return { text: `Marifoon kanaal ${c.ch}${extra ? ` (${extra})` : ''}`, hz: c.hz, plan: 'marine' };
+}
 
 /** A sample receiver that measures one hop on request. */
 export class Sweeper {
@@ -169,7 +217,8 @@ export class SweepView {
     this.start = start;
     this.stop = start + hops * HOP_HZ;
     this.hops = hops;
-    this.setView(start, this.stop);
+    // Show the range that was asked for, not the extra bit the last hop covers.
+    this.setView(start, Math.min(this.stop, stop));
   }
 
   /** Centre frequency of hop n. */
@@ -366,6 +415,7 @@ export class SweepView {
       ctx.stroke();
     }
     this.renderLabels(ticks);
+    this.drawChannels(xOf, w, h);
 
     if (this.data) {
       this.estimateFloor();
@@ -392,6 +442,47 @@ export class SweepView {
       ctx.lineTo(x, h);
       ctx.stroke();
     }
+  }
+
+  /** Channel numbers (27 MC, marifoon) along the bottom once zoomed in far enough. */
+  drawChannels(xOf, w, h) {
+    const span = this.viewStop - this.viewStart;
+    if (span > 8e6) return;
+    const ctx = this.ctx;
+    const fontPx = Math.round(h / 20);
+    ctx.font = `${fontPx}px system-ui, sans-serif`;
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'center';
+    const isKey = (c) => (c.plan === 'cb' ? c.ch === 9 || c.ch === 19 : c.ch === 16 || c.ch === 70);
+    // Key channels claim their label space first; the rest fill the gaps.
+    const taken = [];
+    const fits = (a, b) => taken.every(([l, r]) => b + 3 < l || a - 3 > r);
+    const visible = CHANNELS.filter((c) => c.hz >= this.viewStart && c.hz <= this.viewStop);
+    for (const c of visible) {
+      if (!isKey(c)) continue;
+      const x = xOf(c.hz);
+      const tw = ctx.measureText(c.name).width;
+      if (fits(x - tw / 2, x + tw / 2)) taken.push([x - tw / 2, x + tw / 2, c]);
+    }
+    for (const c of visible) {
+      const x = Math.round(xOf(c.hz)) + 0.5;
+      const key = isKey(c);
+      const dim = c.shore || c.extra;
+      ctx.strokeStyle = key ? 'rgba(255,120,120,0.6)' : dim ? 'rgba(150,230,150,0.35)' : 'rgba(150,230,150,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, h - fontPx - 8);
+      ctx.lineTo(x, h - fontPx - 2);
+      ctx.stroke();
+      const tw = ctx.measureText(c.name).width;
+      const claimed = taken.some((t) => t[2] === c);
+      if (claimed || (!key && fits(x - tw / 2, x + tw / 2))) {
+        if (!claimed) taken.push([x - tw / 2, x + tw / 2, c]);
+        ctx.fillStyle = key ? 'rgba(255,140,140,0.95)' : dim ? 'rgba(150,230,150,0.6)' : 'rgba(150,230,150,0.9)';
+        ctx.fillText(c.name, x, h - 1);
+      }
+    }
+    ctx.textAlign = 'start';
   }
 
   trace(arr, xOf, yOf, w, h, stroke, fill) {
@@ -460,6 +551,7 @@ function niceTicks(a, b, target) {
 
 /** A sensible demodulation mode for a frequency. */
 export function guessMode(hz) {
+  if (hz >= 26.5e6 && hz <= 27.5e6) return 'AM';
   if (hz >= 87.5e6 && hz <= 108e6) return 'WBFM';
   if (hz >= 108e6 && hz <= 137e6) return 'AM';
   return 'NBFM';

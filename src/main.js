@@ -6,7 +6,7 @@ import { Radio, RtlProvider } from '@jtarrio/webrtlsdr/radio.js';
 import { FakeRtlDeviceProvider } from '@jtarrio/webrtlsdr/fakertl/fakertl.js';
 import { noise, sum, tone, modulateFM, modulateAM, wbfmSignal } from '@jtarrio/signals/sources/generators.js';
 import { Scope } from './scope.js';
-import { Sweeper, SweepView, SWEEP_RATE, HOP_HZ, BANDS, guessMode } from './sweep.js';
+import { Sweeper, SweepView, SWEEP_RATE, HOP_HZ, BANDS, guessMode, channelAt } from './sweep.js';
 import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -35,6 +35,9 @@ function demoSignal() {
     modulateFM(100_000_000, 75_000, 0.25, wbfmSignal(tone(1000, 0.4), tone(600, 0.4))),
     modulateFM(100_400_000, 75_000, 0.1, wbfmSignal(tone(300, 0.5))),
     ...fm.map((mhz, i) => modulateFM(mhz * 1e6, 75_000, 0.05 + (i % 4) * 0.05, wbfmSignal(tone(300 + i * 70, 0.5)))),
+    modulateAM(26_965_000, 0.1, tone(600, 0.5)),
+    modulateFM(27_185_000, 2_000, 0.15, tone(900, 0.5)),
+    modulateAM(27_065_000, 0.05, tone(450, 0.5)),
     modulateAM(118_100_000, 0.2, tone(500, 0.5)),
     modulateAM(124_350_000, 0.08, tone(700, 0.5)),
     modulateAM(132_500_000, 0.12, tone(400, 0.5)),
@@ -340,8 +343,13 @@ function updateSweepButtons() {
 
 function showSweepReadout(hz, level) {
   selectedHz = hz;
+  // Snap to a marine channel when the tap is that close, so "Luister hier" hits it exactly.
+  const ch = channelAt(hz);
+  if (ch) hz = selectedHz = ch.hz;
   const lvl = level === null ? '' : ` · ${level.toFixed(0)} dB boven ruis`;
-  $('sweepReadout').innerHTML = `<strong>${formatMHz(Math.round(hz / 1000) * 1000)} MHz</strong><br><span class="hint">${guessMode(hz)}${lvl}</span>`;
+  const chText = ch ? `<br><span class="channel"></span>` : '';
+  $('sweepReadout').innerHTML = `<strong>${formatMHz(Math.round(hz / 1000) * 1000)} MHz</strong>${chText}<br><span class="hint">${guessMode(hz)}${lvl}</span>`;
+  if (ch) $('sweepReadout').querySelector('.channel').textContent = ch.text;
   updateSweepButtons();
 }
 
@@ -350,7 +358,9 @@ async function listenHere() {
   if (sweeping) await stopSweepAndWait();
   const mode = guessMode(selectedHz);
   applyMode(mode);
-  const step = DEFAULT_STEP[mode];
+  // Channels sit on a 5 kHz raster (27 MC), so don't round them away.
+  const ch = channelAt(selectedHz);
+  const step = ch?.plan === 'cb' ? 5000 : DEFAULT_STEP[mode];
   $('stepSize').value = String(step);
   settings.step = step;
   showTab('rx');

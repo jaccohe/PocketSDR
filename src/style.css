@@ -103,3 +103,4 @@ footer { padding: 1rem; }
 #sweepProgress { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .transport .secondary:disabled { opacity: .45; }
 .range-inputs { grid-column: span 2; display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.readout .channel { color: #96e696; font-size: .85rem; }
