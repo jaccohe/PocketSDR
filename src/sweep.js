@@ -61,8 +61,8 @@ const MARINE_CHANNELS = (() => {
 })();
 
 // 27 MC / CB channels 1-40 (CEPT) plus 41-80 (allowed in Germany, often heard here).
-const CB_SPECIAL = { 9: 'noodkanaal', 19: 'wegkanaal/truckers' };
-const CB_CHANNELS = (() => {
+export const CB_SPECIAL = { 9: 'noodkanaal', 19: 'wegkanaal/truckers' };
+export const CB_CHANNELS = (() => {
   const mhz = [26.965, 26.975, 26.985, 27.005, 27.015, 27.025, 27.035, 27.055, 27.065, 27.075,
     27.085, 27.105, 27.115, 27.125, 27.135, 27.155, 27.165, 27.175, 27.185, 27.205,
     27.215, 27.225, 27.255, 27.235, 27.245];
