@@ -16,6 +16,12 @@
     <span id="status" class="status">Niet verbonden</span>
   </header>
 
+  <nav class="tabs" role="tablist">
+    <button id="tabRx" class="tab active" role="tab" aria-selected="true">Ontvanger</button>
+    <button id="tabSweep" class="tab" role="tab" aria-selected="false">Band sweep</button>
+  </nav>
+
+  <div id="rxView">
   <section class="display">
     <div class="freq-row">
       <button class="step" data-dir="-1" aria-label="Lager">&minus;</button>
@@ -88,8 +94,47 @@
     </div>
     <ul id="presetList"></ul>
   </section>
+  </div>
 
-  <footer>
+  <div id="sweepView" hidden>
+    <section class="sweep-head">
+      <div id="sweepReadout" class="readout">Kies een bereik en start de sweep.</div>
+      <div class="zoom-buttons">
+        <button id="zoomOut" class="secondary" aria-label="Uitzoomen">&minus;</button>
+        <button id="zoomIn" class="secondary" aria-label="Inzoomen">+</button>
+        <button id="zoomAll" class="secondary">Alles</button>
+      </div>
+    </section>
+    <section class="scope">
+      <canvas id="sweepCanvas"></canvas>
+      <div id="sweepLabels" class="scale"></div>
+      <div class="progress"><div id="sweepProgress"></div></div>
+    </section>
+    <section class="transport">
+      <button id="sweepStart" class="primary">▶ Start sweep</button>
+      <button id="listenHere" class="secondary" disabled>🎧 Luister hier</button>
+    </section>
+    <section class="transport sub">
+      <button id="sweepVisible" class="secondary" disabled title="Alleen het ingezoomde stuk opnieuw meten">⟳ Sweep dit stuk</button>
+    </section>
+    <section class="controls">
+      <label>Bereik
+        <select id="sweepBand"></select>
+      </label>
+      <div class="range-inputs">
+        <label>Van (MHz)<input id="sweepFrom" type="number" inputmode="decimal" min="24" max="1766" step="0.1"></label>
+        <label>Tot (MHz)<input id="sweepTo" type="number" inputmode="decimal" min="24" max="1766" step="0.1"></label>
+      </div>
+      <label class="check"><input id="sweepRepeat" type="checkbox" checked> Blijven herhalen</label>
+      <label class="check"><input id="sweepPeak" type="checkbox"> Piek vasthouden (oranje lijn)</label>
+    </section>
+    <footer>
+      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,5 MHz over het bereik en plakt de stukken aan elkaar; een klein bereik is in enkele seconden klaar, het volledige bereik duurt een paar minuten. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek en kies <em>Luister hier</em>.</p>
+      <p class="hint">Zonder dongle (of op een iPhone) loopt de sweep over de demo-zenders.</p>
+    </footer>
+  </div>
+
+  <footer id="rxFooter">
     <p id="support" class="hint"></p>
     <p class="hint">Sluit een RTL-SDR aan via een USB-OTG kabel en gebruik Chrome op Android. Tik op het spectrum om af te stemmen.</p>
   </footer>

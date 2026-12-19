@@ -6,6 +6,7 @@ import { Radio, RtlProvider } from '@jtarrio/webrtlsdr/radio.js';
 import { FakeRtlDeviceProvider } from '@jtarrio/webrtlsdr/fakertl/fakertl.js';
 import { noise, sum, tone, modulateFM, modulateAM, wbfmSignal } from '@jtarrio/signals/sources/generators.js';
 import { Scope } from './scope.js';
+import { Sweeper, SweepView, SWEEP_RATE, BANDS, guessMode } from './sweep.js';
 import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,7 @@ let presets = loadPresets();
 let radio = null;
 let demodulator = null;
 let spectrum = null;
+let sweeper = null;
 let demo = false;
 let wakeLock = null;
 const knownModes = {};
@@ -27,12 +29,23 @@ const scope = new Scope($('spectrum'), $('waterfall'), $('scaleLabels'), FFT_SIZ
 
 function demoSignal() {
   // A few fake stations so the app can be tried without hardware.
+  // Spread over the whole range so the band sweep has something to find.
+  const fm = [88.5, 90.4, 92.6, 94.8, 96.1, 98.9, 101.2, 103.7, 105.3, 107.5];
   return sum(
-    modulateFM(88_500_000, 75_000, 0.25, wbfmSignal(tone(440, 0.5))),
     modulateFM(100_000_000, 75_000, 0.25, wbfmSignal(tone(1000, 0.4), tone(600, 0.4))),
     modulateFM(100_400_000, 75_000, 0.1, wbfmSignal(tone(300, 0.5))),
-    modulateFM(145_500_000, 2_500, 0.2, tone(800, 0.5)),
+    ...fm.map((mhz, i) => modulateFM(mhz * 1e6, 75_000, 0.05 + (i % 4) * 0.05, wbfmSignal(tone(300 + i * 70, 0.5)))),
     modulateAM(118_100_000, 0.2, tone(500, 0.5)),
+    modulateAM(124_350_000, 0.08, tone(700, 0.5)),
+    modulateAM(132_500_000, 0.12, tone(400, 0.5)),
+    modulateFM(145_500_000, 2_500, 0.2, tone(800, 0.5)),
+    modulateFM(145_712_500, 2_500, 0.06, tone(900, 0.5)),
+    modulateFM(156_800_000, 2_500, 0.1, tone(650, 0.5)),
+    modulateFM(433_920_000, 10_000, 0.15, tone(2000, 0.5)),
+    modulateFM(446_006_250, 2_500, 0.08, tone(750, 0.5)),
+    modulateFM(868_300_000, 20_000, 0.07, tone(3000, 0.5)),
+    modulateFM(935_200_000, 60_000, 0.05, tone(5000, 0.5)),
+    modulateFM(1_090_000_000, 300_000, 0.04, tone(20000, 0.5)),
     noise(0.02),
   );
 }
@@ -44,8 +57,10 @@ async function buildRadio(useDemo) {
   demo = useDemo;
   demodulator = new Demodulator();
   spectrum = new Spectrum(FFT_SIZE);
+  sweeper = new Sweeper();
   const provider = useDemo ? new RtlProvider(new FakeRtlDeviceProvider(demoSignal())) : new RtlProvider();
-  radio = new Radio(provider, CompositeReceiver.of(demodulator, spectrum));
+  // 40 short blocks per second make each sweep hop quicker.
+  radio = new Radio(provider, CompositeReceiver.of(demodulator, spectrum, sweeper), { buffersPerSecond: 40 });
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -65,16 +80,18 @@ function onRadioEvent(e) {
   const d = e.detail;
   if (d.type === 'started') {
     setPlaying(true);
-    setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
+    if (!sweeping) setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   } else if (d.type === 'stopped') {
     setPlaying(false);
+    stopSweep();
     setStatus(demo ? 'Demo gestopt' : 'Gestopt');
   } else if (d.type === 'error') {
     setPlaying(false);
+    stopSweep();
     setStatus(describeError(d.exception), true);
     console.error(d.exception);
   } else if (d.type === 'directSampling') {
-    setStatus(d.active ? 'Direct sampling (HF) actief' : 'Ontvangen');
+    if (!sweeping) setStatus(d.active ? 'Direct sampling (HF) actief' : 'Ontvangen');
   }
 }
 
@@ -90,6 +107,7 @@ function describeError(err) {
 
 async function startStop() {
   try {
+    if (sweeping) await stopSweepAndWait();
     if (radio && radio.isPlaying()) {
       await radio.stop();
       return;
@@ -111,6 +129,7 @@ async function startStop() {
 
 async function startDemo() {
   try {
+    if (sweeping) await stopSweepAndWait();
     if (radio && radio.isPlaying() && demo) {
       await radio.stop();
       return;
@@ -167,7 +186,7 @@ async function tune(hz) {
   saveSettings(settings);
   scope.setCenter(hz, SAMPLE_RATE);
   renderPresets();
-  if (radio) await radio.setFrequency(hz);
+  if (radio && !sweeping) await radio.setFrequency(hz);
 }
 
 function applyMode(scheme) {
@@ -190,6 +209,190 @@ function applyMode(scheme) {
 }
 
 const DEFAULT_STEP = { WBFM: 100000, NBFM: 12500, AM: 10000, USB: 1000, LSB: 1000, CW: 1000 };
+
+// ---------- Band sweep ----------
+
+const sweepView = new SweepView($('sweepCanvas'), $('sweepLabels'));
+let sweeping = false;
+let sweepAbort = false;
+let sweepDone = null;
+let selectedHz = null;
+
+function sweepRange() {
+  const band = BANDS.find((b) => b.id === $('sweepBand').value) ?? BANDS[0];
+  let a = band.id === 'custom' ? parseFloat($('sweepFrom').value) * 1e6 : band.start;
+  let b = band.id === 'custom' ? parseFloat($('sweepTo').value) * 1e6 : band.stop;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (b < a) [a, b] = [b, a];
+  a = Math.max(24e6, a);
+  b = Math.min(1766e6, Math.max(b, a + 1e6));
+  return [a, b];
+}
+
+async function ensureRadioForSweep() {
+  if (radio && radio.isPlaying()) return true;
+  // No radio running yet: use the dongle if the browser can, otherwise the demo.
+  const useDemo = demo || !('usb' in navigator);
+  if (!radio || demo !== useDemo) await buildRadio(useDemo);
+  setStatus(useDemo ? 'Demo-sweep (geen hardware)' : 'Verbinden…');
+  await radio.start();
+  return radio.isPlaying();
+}
+
+async function startSweep(range, refine = false) {
+  if (sweeping) return;
+  range ??= sweepRange();
+  if (!range) {
+    setStatus('Vul een geldig bereik in.', true);
+    return;
+  }
+  let ok = false;
+  try {
+    ok = await ensureRadioForSweep();
+  } catch (err) {
+    setStatus(describeError(err), true);
+  }
+  if (!ok) {
+    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Ontvanger.`, true);
+    return;
+  }
+  sweeping = true;
+  sweepAbort = false;
+  let finished;
+  sweepDone = new Promise((r) => (finished = r));
+  updateSweepButtons();
+  setStatus(demo ? 'Demo-sweep bezig' : 'Sweep bezig');
+  demodulator.setVolume(0);
+  // A fixed gain keeps levels comparable between hops; auto gain would vary per hop.
+  await radio.setGain(settings.autoGain ? 30 : settings.gain);
+  await radio.setSampleRate(SWEEP_RATE);
+  // Refining keeps the wide picture and only re-measures the hops in the zoomed part.
+  let first = 0;
+  let last = 0;
+  if (refine && sweepView.data && range[0] >= sweepView.start && range[1] <= sweepView.stop) {
+    first = sweepView.hopIndex(range[0]);
+    last = sweepView.hopIndex(range[1]);
+  } else {
+    sweepView.setRange(range[0], range[1]);
+    last = sweepView.hops - 1;
+  }
+  try {
+    do {
+      for (let n = first; n <= last && !sweepAbort; n++) {
+        await radio.setFrequency(Math.round(sweepView.hopCenter(n)));
+        if (sweepAbort || !radio.isPlaying()) break;
+        const db = await sweeper.capture(radio.getFrequency());
+        if (db) sweepView.putHop(n, db);
+        $('sweepProgress').style.width = `${((n - first + 1) / (last - first + 1)) * 100}%`;
+      }
+    } while (!sweepAbort && $('sweepRepeat').checked && radio.isPlaying());
+  } finally {
+    sweeper.cancel();
+    sweepView.hop = null;
+    sweepView.dirty = true;
+    $('sweepProgress').style.width = '0';
+    if (radio.isPlaying()) {
+      await radio.setSampleRate(SAMPLE_RATE);
+      await radio.setGain(settings.autoGain ? null : settings.gain);
+      await radio.setFrequency(settings.frequency);
+      demodulator.setVolume(settings.volume / 100);
+      setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
+    }
+    sweeping = false;
+    updateSweepButtons();
+    finished();
+  }
+}
+
+function stopSweep() {
+  if (!sweeping) return;
+  sweepAbort = true;
+  sweeper?.cancel();
+}
+
+async function stopSweepAndWait() {
+  stopSweep();
+  await sweepDone;
+}
+
+function updateSweepButtons() {
+  $('sweepStart').textContent = sweeping ? '■ Stop sweep' : '▶ Start sweep';
+  $('sweepStart').classList.toggle('active', sweeping);
+  $('listenHere').disabled = selectedHz === null;
+  $('sweepVisible').disabled = sweeping || !sweepView.data;
+}
+
+function showSweepReadout(hz, level) {
+  selectedHz = hz;
+  const lvl = level === null ? '' : ` · ${level.toFixed(0)} dB boven ruis`;
+  $('sweepReadout').innerHTML = `<strong>${formatMHz(Math.round(hz / 1000) * 1000)} MHz</strong><br><span class="hint">${guessMode(hz)}${lvl}</span>`;
+  updateSweepButtons();
+}
+
+async function listenHere() {
+  if (selectedHz === null) return;
+  if (sweeping) await stopSweepAndWait();
+  const mode = guessMode(selectedHz);
+  applyMode(mode);
+  const step = DEFAULT_STEP[mode];
+  $('stepSize').value = String(step);
+  settings.step = step;
+  showTab('rx');
+  await tune(Math.round(selectedHz / step) * step);
+  if (radio && !radio.isPlaying()) await radio.start();
+}
+
+function showTab(which) {
+  const sweep = which === 'sweep';
+  $('rxView').hidden = sweep;
+  $('rxFooter').hidden = sweep;
+  $('sweepView').hidden = !sweep;
+  $('tabRx').classList.toggle('active', !sweep);
+  $('tabSweep').classList.toggle('active', sweep);
+  $('tabRx').setAttribute('aria-selected', String(!sweep));
+  $('tabSweep').setAttribute('aria-selected', String(sweep));
+  if (sweep) sweepView.resize();
+  else scope.resize();
+}
+
+function bindSweepUi() {
+  const sel = $('sweepBand');
+  for (const b of BANDS) sel.append(new Option(b.name, b.id));
+  sel.value = 'fm';
+  const syncInputs = () => {
+    const custom = sel.value === 'custom';
+    const r = custom ? null : sweepRange();
+    if (r) {
+      $('sweepFrom').value = String(r[0] / 1e6);
+      $('sweepTo').value = String(r[1] / 1e6);
+    }
+    $('sweepFrom').disabled = !custom;
+    $('sweepTo').disabled = !custom;
+  };
+  sel.addEventListener('change', syncInputs);
+  syncInputs();
+  const r = sweepRange();
+  sweepView.setRange(r[0], r[1]);
+  sweepView.data = null;
+
+  $('tabRx').addEventListener('click', () => showTab('rx'));
+  $('tabSweep').addEventListener('click', () => showTab('sweep'));
+  $('sweepStart').addEventListener('click', () => (sweeping ? stopSweep() : startSweep()));
+  $('zoomIn').addEventListener('click', () => sweepView.zoom(2, selectedHz ?? undefined));
+  $('zoomOut').addEventListener('click', () => sweepView.zoom(0.5, selectedHz ?? undefined));
+  $('zoomAll').addEventListener('click', () => sweepView.zoomAll());
+  $('listenHere').addEventListener('click', listenHere);
+  $('sweepVisible').addEventListener('click', () => {
+    // Re-measure just the zoomed-in part, which is much quicker.
+    startSweep([sweepView.viewStart, sweepView.viewStop], true);
+  });
+  $('sweepPeak').addEventListener('change', () => {
+    sweepView.peakHold = $('sweepPeak').checked;
+    if (sweepView.peakHold) sweepView.clearPeak();
+    sweepView.dirty = true;
+  });
+  sweepView.onSelect = showSweepReadout;
+}
 
 // ---------- Presets ----------
 
@@ -358,7 +561,9 @@ function restoreUi() {
 const specBuf = new Float32Array(FFT_SIZE);
 const shifted = new Float32Array(FFT_SIZE);
 function frame() {
-  if (radio?.isPlaying() && spectrum) {
+  if (!$('sweepView').hidden) {
+    sweepView.draw();
+  } else if (radio?.isPlaying() && spectrum && !sweeping) {
     spectrum.getSpectrum(specBuf);
     // FFT output has DC at index 0; rotate so the tuned frequency is in the middle.
     const half = FFT_SIZE / 2;
@@ -370,6 +575,7 @@ function frame() {
 }
 
 bindUi();
+bindSweepUi();
 restoreUi();
 requestAnimationFrame(frame);
 
