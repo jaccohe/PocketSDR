@@ -18,6 +18,7 @@
 
   <nav class="tabs" role="tablist">
     <button id="tabRx" class="tab active" role="tab" aria-selected="true">Ontvanger</button>
+    <button id="tabScan" class="tab" role="tab" aria-selected="false">Scanner</button>
     <button id="tabSweep" class="tab" role="tab" aria-selected="false">Band sweep</button>
   </nav>
 
@@ -94,6 +95,53 @@
     </div>
     <ul id="presetList"></ul>
   </section>
+  </div>
+
+  <div id="scanView" hidden>
+    <section class="scan-now">
+      <div id="scanChannel" class="scan-channel">Scanner staat uit</div>
+      <div id="scanDetail" class="hint">Kies een band en druk op Start scan.</div>
+    </section>
+    <section class="transport">
+      <button id="scanStart" class="primary">▶ Start scan</button>
+      <button id="scanSkip" class="secondary" disabled title="Dit kanaal overslaan tot het stil is">⏭ Overslaan</button>
+      <button id="scanPin" class="secondary" disabled title="Op dit kanaal blijven">📌 Blijf</button>
+    </section>
+    <section class="scan-grid-wrap">
+      <div class="scan-grid-head">
+        <span id="scanCount" class="hint"></span>
+        <span class="zoom-buttons">
+          <button id="scanAll" class="secondary">Alle</button>
+          <button id="scanNone" class="secondary">Geen</button>
+        </span>
+      </div>
+      <div id="scanGrid" class="scan-grid"></div>
+    </section>
+    <section class="controls">
+      <label class="wide">Band
+        <select id="scanPlan"></select>
+      </label>
+      <label>Modulatie
+        <select id="scanMode">
+          <option value="AM">AM</option>
+          <option value="NBFM">FM</option>
+        </select>
+      </label>
+      <label>Gevoeligheid <output id="scanThresholdOut"></output>
+        <input id="scanThreshold" type="range" min="3" max="25" step="1" value="8">
+      </label>
+      <label>Wachttijd na praten <output id="scanHangOut"></output>
+        <input id="scanHang" type="range" min="0" max="10" step="0.5" value="3">
+      </label>
+      <label>Volume <output id="scanVolumeOut">70%</output>
+        <input id="scanVolume" type="range" min="0" max="100" value="70">
+      </label>
+    </section>
+    <footer>
+      <p class="hint">De scanner luistert naar alle kanalen tegelijk, dus hij mist niets. Zodra er op een kanaal gepraat wordt, blijft hij daar tot het een paar seconden stil is. <em>Tik</em> op een kanaal om het wel of niet mee te scannen. <em>Dubbeltik</em> om op dat kanaal te blijven luisteren. De balk in elk kanaal toont het signaal.</p>
+      <p class="hint">Afstemming is exact op de kanaalfrequentie. Klopt hij er toch naast, zet dan de frequentiecorrectie (ppm) op het tabblad Ontvanger.</p>
+      <p class="hint">Digitale portofoons (DMR446, dPMR446) worden wel gevonden en de scanner blijft erop staan, maar de spraak kan de app niet ontcijferen: je hoort geraas. Analoge PMR446 en 27 MC (AM en FM) hoor je gewoon.</p>
+    </footer>
   </div>
 
   <div id="sweepView" hidden>
