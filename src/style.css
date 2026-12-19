@@ -108,6 +108,8 @@ footer { padding: 1rem; }
 .scan-now { padding: .75rem 1rem .5rem; text-align: center; }
 .scan-channel { font-size: 1.35rem; font-weight: 600; min-height: 1.6em; }
 .scan-channel.busy { color: var(--ok); }
+.scan-digital { margin: .4rem auto 0; padding: .35rem .6rem; max-width: 26rem; border-radius: 8px; background: var(--panel, rgba(127,127,127,.12)); font-size: .85rem; }
+.scan-digital.locked { color: var(--err); }
 #scanDetail { font-variant-numeric: tabular-nums; min-height: 1.3em; }
 .transport .secondary.pinned { border-color: #d29922; color: #d29922; }
 .scan-grid-wrap { padding: .75rem 1rem 0; }

@@ -101,6 +101,7 @@
     <section class="scan-now">
       <div id="scanChannel" class="scan-channel">Scanner staat uit</div>
       <div id="scanDetail" class="hint">Kies een band en druk op Start scan.</div>
+      <div id="scanDigital" class="scan-digital" hidden></div>
     </section>
     <section class="transport">
       <button id="scanStart" class="primary">▶ Start scan</button>
@@ -140,7 +141,7 @@
     <footer>
       <p class="hint">De scanner luistert naar alle kanalen tegelijk, dus hij mist niets. Zodra er op een kanaal gepraat wordt, blijft hij daar tot het een paar seconden stil is. <em>Tik</em> op een kanaal om het wel of niet mee te scannen. <em>Dubbeltik</em> om op dat kanaal te blijven luisteren. De balk in elk kanaal toont het signaal.</p>
       <p class="hint">Afstemming is exact op de kanaalfrequentie. Klopt hij er toch naast, zet dan de frequentiecorrectie (ppm) op het tabblad Ontvanger.</p>
-      <p class="hint">Digitale portofoons (DMR446, dPMR446) worden wel gevonden en de scanner blijft erop staan, maar de spraak kan de app niet ontcijferen: je hoort geraas. Analoge PMR446 en 27 MC (AM en FM) hoor je gewoon.</p>
+      <p class="hint">Digitale portofoons worden ontcijferd: DMR446 in de band PMR446 en dPMR446 in de band dPMR446. Je ziet de kleurcode en wie met wie praat, en hoort de spraak via de open-source decoder mbelib (AMBE+2). Versleutelde of gescramblede gesprekken zijn niet te verstaan.</p>
     </footer>
   </div>
 

@@ -25,6 +25,14 @@ Geen hardware bij de hand? Tik op **Demo**: dan draait de app op gesimuleerde ze
 
 RTL2832U-dongles met een **R820T/R820T2/R828D/R860** tuner, dus onder andere RTL-SDR Blog **v3 en v4** en de meeste goedkope DVB-T sticks. De aansturing komt uit de bibliotheek [`@jtarrio/webrtlsdr`](https://github.com/jtarrio/webrtlsdr) (Apache-2.0), die ook [Radio Receiver](https://radio.ea1iti.es) aandrijft.
 
+### Digitale spraak (DMR446 en dPMR446)
+
+De scanner ontcijfert digitale portofoons: **DMR** (Tier I, ook repeaters) in de band *PMR446 analoog + DMR* en **dPMR** in de band *dPMR446*. Zodra er op het kanaal een digitaal gesprek is, toont de app de kleurcode, wie met wie praat (radio-ID en gespreksgroep) en of het gesprek versleuteld is, en speelt de spraak af in plaats van het FM-geraas. In de demo zendt PMR446 kanaal 3 een DMR-gesprek uit (met stille spraak).
+
+- De spraakcodec AMBE+2 wordt gedecodeerd met [mbelib](https://github.com/szechyjs/mbelib) (ISC-licentie), als WebAssembly in `public/mbelib.wasm`. **AMBE+2 is gepatenteerd door Digital Voice Systems Inc.; mbelib is een onafhankelijke implementatie en het gebruik ervan is op eigen risico.**
+- Versleutelde (DMR privacy) en gescramblede (dPMR) gesprekken zijn niet te verstaan; de app laat dan alleen de gegevens zien.
+- Delen van de dPMR-decoder volgen [DSD](https://github.com/szechyjs/dsd) (ISC-licentie).
+
 ## Beperkingen
 
 - WebUSB werkt alleen in Chromium-browsers (Chrome, Edge) op Android en desktop, **niet op iPhone/iOS**.
@@ -52,6 +60,9 @@ index.html            UI
 src/main.js           radio-pijplijn (RTL-SDR -> demodulator + spectrum) en bediening
 src/scope.js          spectrum en waterval
 src/storage.js        instellingen en zenders in localStorage
+src/digital/          DMR- en dPMR-decoder (4FSK, foutcorrectie, AMBE+2 via mbelib)
+wasm/mbelib/          broncode van mbelib + lijm voor de WebAssembly-build
+scripts/              build-mbelib.sh, zelftest (npm run test:digital), testen op opnames
 public/               manifest, service worker, iconen
 ```
 
