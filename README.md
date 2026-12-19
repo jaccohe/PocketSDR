@@ -1,56 +1,63 @@
 # PocketSDR
 
-Een software-defined radio (SDR) app voor je telefoon.
+Een software-defined radio (SDR) app voor je telefoon. Versie 0.1 is een werkende **FM-radio** (plus NBFM, AM, SSB en CW) voor een **RTL-SDR** dongle, als web-app in Chrome op Android.
 
-## Richting
+## Gebruiken
 
-- **Progressive Web App (PWA)** die in Chrome op Android draait. Geen app store nodig, installeerbaar vanaf het startscherm.
-- **WebUSB** om een **RTL-SDR** dongle (RTL2832U) direct aan te sturen via een USB-OTG kabel.
-- **Demodulatie en decodering in JavaScript / WebAssembly** (FM, AM, later digitale modi zoals ADS-B, APRS, POCSAG, RDS).
-- **Web Audio API** voor geluidsweergave, **Canvas/WebGL** voor spectrum en waterval.
+1. Open de app in **Chrome op Android** (via GitHub Pages, of lokaal, zie hieronder).
+2. Sluit de RTL-SDR aan met een **USB-OTG kabel/adapter** en een antenne.
+3. Tik op **Start** en kies de dongle in het USB-venster van Chrome.
+4. Stem af met de **−/+** knoppen, typ een frequentie, of **tik op het spectrum**.
+5. Optioneel: via het menu van Chrome **"Toevoegen aan startscherm"** om hem als app te installeren.
 
-Een native Android-app (Kotlin) is pas nodig als:
-- de app op de achtergrond moet blijven ontvangen terwijl het scherm uit staat, of
-- er **verzonden** moet worden (een RTL-SDR kan alleen ontvangen; zenden vraagt hardware zoals HackRF of PlutoSDR en een zendvergunning, bijvoorbeeld een radioamateurlicentie).
+Geen hardware bij de hand? Tik op **Demo**: dan draait de app op gesimuleerde zenders (88,5 / 100,0 / 100,4 MHz FM, 145,5 MHz NBFM, 118,1 MHz AM).
 
-## Open vragen
+### Functies
 
-- Betekent "encoden" hier zenden, of decoderen van digitale signalen?
-- Welke hardware is er: RTL-SDR v3/v4, HackRF, Airspy, iets anders?
+- Breedband FM met stereo-detectie, smalband FM, AM, USB/LSB en CW
+- Spectrum en waterval (1,024 MHz breed), tik om af te stemmen
+- Automatische of handmatige versterking, squelch, ppm-correctie, bias-tee
+- Bewaarde zenders en instellingen (lokaal op het toestel)
+- Scherm blijft aan tijdens ontvangst (Android pauzeert web-apps op de achtergrond)
+- Installeerbaar als PWA, werkt offline na de eerste keer laden
+
+### Ondersteunde hardware
+
+RTL2832U-dongles met een **R820T/R820T2/R828D/R860** tuner, dus onder andere RTL-SDR Blog **v3 en v4** en de meeste goedkope DVB-T sticks. De aansturing komt uit de bibliotheek [`@jtarrio/webrtlsdr`](https://github.com/jtarrio/webrtlsdr) (Apache-2.0), die ook [Radio Receiver](https://radio.ea1iti.es) aandrijft.
 
 ## Beperkingen
 
-- WebUSB werkt alleen in Chromium-browsers (Chrome, Edge) en **niet op iOS**.
-- Vereist HTTPS (of `localhost`) en een gebruikersactie om het apparaat te kiezen.
-- Android kan de standaard DVB-T driver niet laden, dus WebUSB kan de dongle zelf claimen.
+- WebUSB werkt alleen in Chromium-browsers (Chrome, Edge) op Android en desktop, **niet op iPhone/iOS**.
+- Vereist HTTPS of `localhost`.
+- Op de achtergrond of met het scherm uit stopt Chrome de ontvangst. Daarvoor is later een native Android-app nodig.
+- Een RTL-SDR kan alleen **ontvangen**. Zenden vraagt andere hardware (HackRF, PlutoSDR) en een zendvergunning.
+- Sommige telefoons leveren te weinig stroom via OTG; een OTG-adapter met eigen voeding helpt dan.
 
-## Structuur
-
-```
-index.html            UI-shell
-public/manifest.webmanifest
-public/sw.js          service worker (offline)
-src/main.js           koppelt UI, apparaat, DSP en audio
-src/sdr/rtlsdr.js     WebUSB driver voor RTL2832U (skelet)
-src/dsp/fm.js         FM-demodulator
-```
-
-## Lokaal draaien
+## Ontwikkelen
 
 ```sh
-npx serve .
+npm install
+npm run dev      # dev-server op het netwerk (http://<ip>:5173)
+npm run build    # productie-build in dist/
 ```
 
-Open daarna `http://localhost:3000` in Chrome. Voor testen op de telefoon: zet het op een HTTPS-host (bijv. GitHub Pages) of gebruik `chrome://inspect` port forwarding.
+WebUSB vereist HTTPS, dus testen op de telefoon gaat het makkelijkst via de GitHub Pages-versie, of met `chrome://inspect` port forwarding naar `localhost:5173`.
 
-## Stappenplan
+Bij elke push naar `main` bouwt de workflow in `.github/workflows/pages.yml` de app en zet hem op GitHub Pages (zodra Pages aanstaat: Settings → Pages → Source: GitHub Actions).
 
-1. WebUSB-verbinding en ruwe IQ-samples lezen (R820T/R828D tuner init).
-2. Spectrum en waterval tekenen.
-3. Breedband FM-ontvangst met audio.
-4. AM / smalband FM, squelch, opgeslagen frequenties.
-5. Digitale decoders (ADS-B, APRS, RDS), eventueel in WebAssembly.
+### Structuur
 
-## Prior art
+```
+index.html            UI
+src/main.js           radio-pijplijn (RTL-SDR -> demodulator + spectrum) en bediening
+src/scope.js          spectrum en waterval
+src/storage.js        instellingen en zenders in localStorage
+public/               manifest, service worker, iconen
+```
 
-- [rtlsdrjs](https://github.com/sandeepmistry/rtlsdrjs) en [Radio Receiver](https://github.com/jtarrio/webrtlsdr) van Jacobo Tarrío: bestaande WebUSB RTL-SDR implementaties om van te leren.
+## Volgende stappen
+
+- RDS (zendernaam en radiotekst) bij FM
+- Scannen naar zenders
+- Digitale decoders: ADS-B (vliegtuigen), APRS, POCSAG
+- Eventueel een native Android-versie voor ontvangen op de achtergrond

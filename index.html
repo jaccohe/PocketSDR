@@ -2,26 +2,98 @@
 <html lang="nl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PocketSDR</title>
-  <link rel="manifest" href="public/manifest.webmanifest">
-  <meta name="theme-color" content="#111111">
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 0; background: #111; color: #eee; }
-    header, main { padding: 1rem; }
-    button, input { font-size: 1rem; padding: .5rem; }
-    canvas { width: 100%; height: 200px; background: #000; display: block; }
-    #status { opacity: .7; }
-  </style>
+  <meta name="theme-color" content="#0d1117">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
-  <header><h1>PocketSDR</h1><p id="status">Niet verbonden</p></header>
-  <main>
-    <button id="connect">Verbind RTL-SDR</button>
-    <label>Frequentie (MHz) <input id="freq" type="number" step="0.1" value="100.0"></label>
-    <button id="play" disabled>Start</button>
+  <header class="top">
+    <h1>PocketSDR</h1>
+    <span id="status" class="status">Niet verbonden</span>
+  </header>
+
+  <section class="display">
+    <div class="freq-row">
+      <button class="step" data-dir="-1" aria-label="Lager">&minus;</button>
+      <div class="freq">
+        <input id="freq" type="text" inputmode="decimal" value="100.000" aria-label="Frequentie in MHz">
+        <span class="unit">MHz</span>
+      </div>
+      <button class="step" data-dir="1" aria-label="Hoger">+</button>
+    </div>
+    <div class="badges">
+      <span id="modeBadge" class="badge">WBFM</span>
+      <span id="stereoBadge" class="badge off">STEREO</span>
+      <span id="demoBadge" class="badge warn" hidden>DEMO</span>
+    </div>
+  </section>
+
+  <section class="scope">
     <canvas id="spectrum"></canvas>
-  </main>
-  <script type="module" src="src/main.js"></script>
+    <canvas id="waterfall"></canvas>
+    <div id="scaleLabels" class="scale"></div>
+  </section>
+
+  <section class="transport">
+    <button id="play" class="primary">▶ Start</button>
+    <button id="demo" class="secondary" title="Zonder hardware proberen">Demo</button>
+  </section>
+
+  <section class="controls">
+    <label>Modus
+      <select id="mode">
+        <option value="WBFM">FM-radio (WBFM)</option>
+        <option value="NBFM">Smalband FM (NBFM)</option>
+        <option value="AM">AM</option>
+        <option value="USB">USB</option>
+        <option value="LSB">LSB</option>
+        <option value="CW">CW</option>
+      </select>
+    </label>
+    <label>Stapgrootte
+      <select id="stepSize">
+        <option value="1000">1 kHz</option>
+        <option value="5000">5 kHz</option>
+        <option value="10000">10 kHz</option>
+        <option value="12500">12,5 kHz</option>
+        <option value="25000">25 kHz</option>
+        <option value="100000" selected>100 kHz</option>
+        <option value="1000000">1 MHz</option>
+      </select>
+    </label>
+    <label>Volume <output id="volumeOut">70%</output>
+      <input id="volume" type="range" min="0" max="100" value="70">
+    </label>
+    <label>Versterking <output id="gainOut">auto</output>
+      <input id="gain" type="range" min="0" max="50" step="0.5" value="30" disabled>
+    </label>
+    <label class="check"><input id="autoGain" type="checkbox" checked> Automatische versterking</label>
+    <label>Squelch <output id="squelchOut">uit</output>
+      <input id="squelch" type="range" min="0" max="6" step="0.5" value="0">
+    </label>
+    <label>Frequentiecorrectie (ppm)
+      <input id="ppm" type="number" value="0" step="1" min="-200" max="200">
+    </label>
+    <label class="check"><input id="biasTee" type="checkbox"> Bias-tee (voeding voor actieve antenne)</label>
+  </section>
+
+  <section class="presets">
+    <div class="presets-head">
+      <h2>Zenders</h2>
+      <button id="addPreset" class="secondary">+ Bewaar huidige</button>
+    </div>
+    <ul id="presetList"></ul>
+  </section>
+
+  <footer>
+    <p id="support" class="hint"></p>
+    <p class="hint">Sluit een RTL-SDR aan via een USB-OTG kabel en gebruik Chrome op Android. Tik op het spectrum om af te stemmen.</p>
+  </footer>
+
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>

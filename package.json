@@ -1,0 +1,18 @@
+{
+  "name": "pocketsdr",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "@jtarrio/signals": "^0.10.2",
+    "@jtarrio/webrtlsdr": "^3.0.7"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
