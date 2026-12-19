@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b2a6b"/>
+      <stop offset="1" stop-color="#0a0f24"/>
+    </linearGradient>
+    <linearGradient id="peak" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5ef2ff"/>
+      <stop offset="1" stop-color="#2f81f7" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5ef2ff"/>
+      <stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- radio waves -->
+  <g fill="none" stroke="url(#wave)" stroke-linecap="round">
+    <path d="M196 176 A86 86 0 0 1 316 176" stroke-width="22" opacity=".55"/>
+    <path d="M160 140 A136 136 0 0 1 352 140" stroke-width="22" opacity=".3"/>
+    <path d="M226 206 A44 44 0 0 1 286 206" stroke-width="22" opacity=".85"/>
+  </g>
+  <!-- antenna tip -->
+  <circle cx="256" cy="236" r="18" fill="#5ef2ff"/>
+  <!-- spectrum with a station peak -->
+  <path d="M96 392 L176 392 Q206 392 222 340 Q240 262 256 262 Q272 262 290 340 Q306 392 336 392 L416 392 L416 404 L96 404 Z"
+        fill="url(#peak)"/>
+  <path d="M96 392 L176 392 Q206 392 222 340 Q240 262 256 262 Q272 262 290 340 Q306 392 336 392 L416 392"
+        fill="none" stroke="#5ef2ff" stroke-width="14" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
