@@ -23,7 +23,8 @@ button, select, input { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
 
 .top { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .75rem 1rem .25rem; }
-.top h1 { font-size: 1.1rem; margin: 0; letter-spacing: .02em; }
+.top h1 { font-size: 1.1rem; margin: 0; letter-spacing: .02em; display: flex; align-items: center; gap: .5rem; }
+.logo { width: 1.75rem; height: 1.75rem; }
 .status { color: var(--muted); font-size: .85rem; text-align: right; }
 .status.error, .hint.error { color: var(--err); }
 
