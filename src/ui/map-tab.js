@@ -190,7 +190,7 @@ export function bindMapTab(app) {
       ul.replaceChildren();
       const li = document.createElement('li');
       li.className = 'empty';
-      const running = app.job === jobId();
+      const running = isRunning();
       const what = { planes: 'vliegtuigen', ships: 'schepen', aprs: 'radioamateurs', sondes: 'radiosondes' }[kind];
       li.textContent = running
         ? {
@@ -372,6 +372,7 @@ export function bindMapTab(app) {
     $('mapHintShips').hidden = k !== 'ships';
     $('mapHintAprs').hidden = k !== 'aprs';
     $('airBox').hidden = k !== 'planes';
+    $('marineBox').hidden = k !== 'ships';
     $('acarsBox').hidden = k !== 'planes';
     $('planesAcarsRow').hidden = k !== 'planes';
     selected = null;
@@ -385,8 +386,11 @@ export function bindMapTab(app) {
     render();
   }
 
+  // Ships are also received while the marifoon plays.
+  const isRunning = () => app.job === jobId() || (kind === 'ships' && app.marine.active);
+
   function updateButton() {
-    const running = app.job === jobId();
+    const running = isRunning();
     const btn = $('mapStart');
     btn.textContent = running ? '■ Stop' : KINDS[kind].start;
     btn.classList.toggle('active', running);
@@ -405,7 +409,8 @@ export function bindMapTab(app) {
   $('segAprs').addEventListener('click', () => setKind('aprs'));
   $('segSondes').addEventListener('click', () => setKind('sondes'));
   $('mapStart').addEventListener('click', async () => {
-    if (app.job === jobId()) await app.stopJob(false);
+    if (kind === 'ships' && app.marine.active) await app.marine.off();
+    else if (app.job === jobId()) await app.stopJob(false);
     else await app.startJob(jobId());
     updateButton();
     render();

@@ -269,6 +269,21 @@
         <button class="secondary">Luister</button>
       </form>
     </section>
+    <section id="marineBox" class="air" hidden>
+      <div class="air-head">
+        <h2>📻 Marifoon</h2>
+        <button id="marineStop" class="secondary" hidden>■ Stop marifoon</button>
+      </div>
+      <p id="marineNow" class="hint">Luister mee op de marifoon terwijl de schepen op de kaart blijven komen.</p>
+      <label class="check"><input id="marineHop" type="checkbox" checked> Schepen tussendoor bijwerken (bij de scheepskanalen springt de dongle in stiltes 4 seconden naar AIS)</label>
+      <button id="marineScan" class="secondary marine-scan">▶ Scan scheepskanalen</button>
+      <ul id="marineList" class="air-list"></ul>
+      <form id="marineCustom" class="air-custom">
+        <input id="marineCh" type="text" inputmode="numeric" placeholder="Ander kanaal, bv. 20" aria-label="Marifoonkanaal">
+        <button class="secondary">Luister</button>
+      </form>
+      <p class="hint">De walkanalen (wal) liggen naast AIS: je hoort ze en de schepen komen tegelijk binnen. De scheepskanalen (16, 10, 13 …) liggen 5 MHz lager, verder dan de dongle tegelijk ziet; daar wisselt hij af. Typ bv. 26w voor de walzender van kanaal 26.</p>
+    </section>
     <details id="acarsBox" class="air acars-box">
       <summary><h2>✉ ACARS-berichten <span id="acarsCount"></span></h2></summary>
       <section class="filters">

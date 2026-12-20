@@ -150,11 +150,11 @@ export function decodeAis(b, nbits) {
 // ---------- Demodulator per channel ----------
 
 class AisChannel {
-  constructor(rate, ch, onFrame) {
+  constructor(rate, center, ch, onFrame) {
     this.ch = ch;
     this.onFrame = onFrame;
     this.decim = Math.round(rate / 48000);
-    this.chan = new Channelizer(rate, ch.hz - AIS_CENTER, this.decim, 7000, 31);
+    this.chan = new Channelizer(rate, ch.hz - center, this.decim, 7000, 31);
     this.disc = new Discriminator();
     this.sps = this.chan.outRate / BAUD;
     this.phase = 0;
@@ -256,6 +256,7 @@ export class AisReceiver {
   constructor() {
     this.active = false;
     this.rate = 0;
+    this.center = AIS_CENTER; // where the dongle is tuned while AIS listens
     this.ships = new Map(); // mmsi -> ship
     this.onUpdate = null;
     this.stats = { messages: 0 };
@@ -269,8 +270,14 @@ export class AisReceiver {
     this.chans = [];
   }
 
-  start() {
+  /**
+   * Starts decoding. `center` is where the dongle is tuned: any frequency with
+   * both AIS channels in view, so AIS can run next to something else (the
+   * marifoon). The sample rate must be a multiple of 48 kHz.
+   */
+  start(center = AIS_CENTER) {
     this.active = true;
+    this.center = center;
     this.chans = [];
   }
 
@@ -279,9 +286,11 @@ export class AisReceiver {
   }
 
   receiveSamples(block) {
-    if (!this.active || Math.abs(this.rate - AIS_RATE) > 1000) return;
+    if (!this.active || this.rate < AIS_RATE - 1000 || Math.abs(this.rate / 48000 - Math.round(this.rate / 48000)) > 0.02) return;
+    // While the dongle is tuned elsewhere for a moment (a hop), there is nothing to decode.
+    if (block.frequency !== undefined && block.frequency !== this.center) return;
     if (!this.chans.length) {
-      this.chans = CHANNELS.map((c) => new AisChannel(this.rate, c, (p, n, ch) => this.frame(p, n, ch)));
+      this.chans = CHANNELS.map((c) => new AisChannel(this.rate, this.center, c, (p, n, ch) => this.frame(p, n, ch)));
     }
     for (const c of this.chans) c.process(block.I, block.Q);
     if (this.changed && performance.now() - this.lastEmit > 500) {
