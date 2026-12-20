@@ -22,6 +22,10 @@ import { IsmReceiver, ismDemo, ISM_CENTER, ISM_RATE } from './ism.js';
 import { bindRecordings } from './ui/recordings.js';
 import { bindMapTab } from './ui/map-tab.js';
 import { bindAlertsTab } from './ui/alerts-tab.js';
+import { bindDab } from './ui/dab.js';
+import { DabReceiver } from './dab/receiver.js';
+import { dabWaterfallDemo } from './dab/demo.js';
+import { DAB_RATE } from './dab/tables.js';
 
 const $ = (id) => document.getElementById(id);
 const SAMPLE_RATE = 1_024_000;
@@ -47,7 +51,10 @@ const adsb = new AdsbReceiver();
 const ais = new AisReceiver();
 const p2000 = new P2000Receiver();
 const ism = new IsmReceiver();
+const dab = new DabReceiver();
+dab.player.setVolume(settings.volume / 100);
 const JOBS = {
+  dab: { rx: dab, rate: DAB_RATE, center: 0, label: 'DAB+', tab: 'rx' },
   adsb: { rx: adsb, rate: ADSB_RATE, center: ADSB_FREQ, label: 'Vliegtuigen · 1090 MHz', tab: 'map' },
   ais: { rx: ais, rate: AIS_RATE, center: AIS_CENTER, label: 'Schepen · 162 MHz', tab: 'map' },
   p2000: { rx: p2000, rate: P2000_RATE, center: P2000_CENTER, label: 'P2000 · 169,65 MHz', tab: 'alerts' },
@@ -96,6 +103,7 @@ function demoSignal() {
     aisDemo(0.08), // ships (161.975 / 162.025 MHz)
     p2000Demo(0.1), // P2000 pager messages (169.650 MHz)
     ismDemo(0.2), // 433 MHz thermometers and a doorbell
+    dabWaterfallDemo(0.3), // a DAB+ ensemble on channel 12C (the audio itself is simulated in the DAB worker)
     noise(0.02),
   );
 }
@@ -189,7 +197,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, adsb, ais, p2000, ism, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, adsb, ais, p2000, ism, dab, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -334,8 +342,16 @@ function updateBusyNotes(a = activity()) {
 // ---------- Data decoders (aircraft, ships, P2000, 433 MHz) ----------
 
 /** Points the dongle at a decoder's frequency. Stops whatever else was running. */
-async function startJob(id) {
-  if (job === id) return true;
+async function startJob(id, center) {
+  const j0 = JOBS[id];
+  if (job === id) {
+    if (center !== undefined && center !== j0.center) {
+      j0.center = center;
+      await setRateAndFrequency(j0.rate, center);
+    }
+    return true;
+  }
+  if (center !== undefined) j0.center = center;
   if (sweeping) await stopSweepAndWait();
   if (scanning) await stopScan();
   if (job) await stopJob(false);
@@ -411,7 +427,15 @@ function onJobChange() {
   for (const f of jobListeners) f(job);
 }
 
+function setJobLabel(id, label) {
+  if (JOBS[id].label === label) return;
+  JOBS[id].label = label;
+  updateNow();
+}
+
 const app = {
+  setJobLabel,
+  dab,
   startJob,
   stopJob,
   get job() {
@@ -1404,7 +1428,8 @@ function bindUi() {
     $('scanVolumeOut').textContent = `${settings.volume}%`;
     // Stay quiet while sweeping, or while the scanner has nothing to play.
     if (scanning) applyScanVolume();
-    else if (!sweeping) demodulator?.setVolume(settings.volume / 100);
+    else if (!sweeping && job !== 'dab') demodulator?.setVolume(settings.volume / 100);
+    dab.player.setVolume(settings.volume / 100);
     saveSettings(settings);
   });
 
@@ -1513,6 +1538,7 @@ bindScanUi();
 bindRecordings(app);
 bindMapTab(app);
 bindAlertsTab(app);
+bindDab(app);
 restoreUi();
 if (settings.tab && VIEW_IDS[settings.tab]) showTab(settings.tab);
 updateNow();

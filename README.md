@@ -66,6 +66,16 @@ De app heeft onderin vijf tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart*
 
 De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism` (de laatste twee ook met een bestand als argument). De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
 
+### DAB+ (digitale radio)
+
+Op het tabblad Radio schakel je bovenin tussen **FM / AM** en **DAB+**. "Zoek DAB+ zenders" loopt alle kanalen van band III (5A t/m 13F) af, in ongeveer een minuut, en bewaart de gevonden ensembles en zenders. Tik op een zender om te luisteren; je ziet naam, ensemble, kanaal, genre, bitrate en hoe goed de ontvangst is.
+
+De hele ontvanger draait in de browser, in een web worker (`src/dab/`): OFDM (mode I, 2,048 MS/s, synchronisatie op het nulsymbool, frequentiecorrectie via het cyclisch prefix en het fasereferentiesymbool), DQPSK, frequentie- en tijd-deinterleaving, Viterbi, energy dispersal, de FIC (FIG 0/0, 0/1, 0/2, 0/17, 1/0, 1/1) en de DAB+-superframes (fire code, Reed-Solomon, AU-CRC's). Het HE-AAC-geluid (960-sample frames) speelt Chrome af via WebCodecs. Alleen DAB+ wordt afgespeeld; oude DAB-zenders (MP2) niet.
+
+Getest met een eigen DAB+-zender in software (`src/dab/modulator.js`, ook gebruikt voor de demo): `npm run test:dab` werkt tot 6 dB SNR, met frequentiefouten van kHz'en en een klokfout van de dongle. Er waren geen echte DAB-opnames beschikbaar, dus op een echte zender is het nog niet getest. De tabellen uit ETSI EN 300 401 en TS 102 563 zijn nagelopen met [DAB-Radio](https://github.com/williamyang98/DAB-Radio) (MIT).
+
+In de demo zendt een gesimuleerd ensemble "PocketSDR Demo" op kanaal 12C met drie zenders die een kort muziekje spelen.
+
 ### Structuur
 
 ```
@@ -80,13 +90,16 @@ src/ais.js            AIS (GMSK, HDLC)
 src/flex.js           P2000 (FLEX, BCH)
 src/ism.js            433 MHz-apparaten (pulsen meten + protocollen)
 src/recorder.js       opnemen en opnames bewaren
-src/ui/               kaart, meldingen en opnamelijst
+src/dab/              DAB+-ontvanger (OFDM, FIC, Viterbi, Reed-Solomon, superframes), worker, speler en demozender
+src/ui/               DAB+, kaart, meldingen en opnamelijst
 wasm/mbelib/          broncode van mbelib + lijm voor de WebAssembly-build
 scripts/              build-mbelib.sh, zelftest (npm run test:digital), testen op opnames
 public/               manifest, service worker, iconen
 ```
 
 ## Volgende stappen
+
+- DAB+: lopende tekst (DLS, "nu speelt") en slideshow-plaatjes
 
 - APRS en POCSAG
 - Meer 433/868 MHz-apparaten (Oregon Scientific, Fine Offset)
