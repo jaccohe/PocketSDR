@@ -16,9 +16,8 @@ const LOG = new Uint8Array(256);
 const mul = (a, b) => (a && b ? EXP[LOG[a] + LOG[b]] : 0);
 const div = (a, b) => (a ? EXP[(LOG[a] + 255 - LOG[b]) % 255] : 0);
 
-const NROOTS = 10;
 // Generator polynomial g(x) = prod (x - alpha^i), coefficients highest first.
-const GEN = (() => {
+function generator(NROOTS) {
   let g = [1];
   for (let i = 0; i < NROOTS; i++) {
     const r = EXP[i];
@@ -30,10 +29,13 @@ const GEN = (() => {
     g = ng;
   }
   return g;
-})();
+}
+const GENS = new Map();
 
-/** Computes the 10 parity bytes for 110 data bytes. */
-export function rsEncode(data) {
+/** Computes the 10 parity bytes for 110 data bytes (or `NROOTS` for other codes with roots alpha^0..). */
+export function rsEncode(data, NROOTS = 10) {
+  if (!GENS.has(NROOTS)) GENS.set(NROOTS, generator(NROOTS));
+  const GEN = GENS.get(NROOTS);
   const par = new Uint8Array(NROOTS);
   for (let i = 0; i < data.length; i++) {
     const fb = data[i] ^ par[0];
@@ -47,7 +49,7 @@ export function rsEncode(data) {
  * Corrects a 120-byte codeword in place. Returns the number of corrected
  * bytes, or -1 if it can't be corrected.
  */
-export function rsDecode(cw) {
+export function rsDecode(cw, NROOTS = 10) {
   const n = cw.length; // 120; position j has power (n-1-j)
   const S = new Uint8Array(NROOTS);
   let any = 0;

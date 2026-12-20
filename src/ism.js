@@ -8,6 +8,7 @@
 // - KlikAanKlikUit (new style): light switches and remotes.
 
 import { Channelizer } from './dsp.js';
+import { TpmsDecoder } from './tpms.js';
 
 export const ISM_FREQ = 433_920_000;
 export const ISM_RATE = 1_024_000;
@@ -333,7 +334,12 @@ export class IsmReceiver {
       this.chan = 'direct';
       this.det = new PulseDetector(this.rate, (p) => this.packet(p));
     }
-    this.out = (i, q) => this.det.sample(Math.sqrt(i * i + q * q));
+    // Tyre pressure sensors (FSK) on the same channel.
+    this.tpms = new TpmsDecoder(this.chan === 'direct' ? this.rate : this.chan.outRate, (r) => this.device({ kind: 'tpms', ...r }));
+    this.out = (i, q) => {
+      this.det.sample(Math.sqrt(i * i + q * q));
+      this.tpms.sample(i, q);
+    };
   }
 
   receiveSamples(block) {
@@ -363,7 +369,7 @@ export class IsmReceiver {
   device(d) {
     this.stats.decoded++;
     const now = Date.now();
-    const key = d.kind === 'sensor' ? `${d.model}:${d.id}:${d.channel}` : `${d.model}:${d.code}`;
+    const key = d.kind === 'sensor' ? `${d.model}:${d.id}:${d.channel}` : d.kind === 'tpms' ? `tpms:${d.model}:${d.id}` : `${d.model}:${d.code}`;
     let dev = this.devices.get(key);
     const isNew = !dev;
     // A button press repeats for a while; count it once per second.

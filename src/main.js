@@ -18,8 +18,12 @@ import { Recorder, TapPlayer } from './recorder.js';
 import { AdsbReceiver, adsbDemo, ADSB_FREQ, ADSB_RATE } from './adsb.js';
 import { AisReceiver, aisDemo, AIS_CENTER, AIS_RATE } from './ais.js';
 import { AprsReceiver, aprsDemo, APRS_CENTER, APRS_RATE } from './aprs.js';
+import { PocsagReceiver, pocsagDemo, pocsagCenter, POCSAG_FREQS, POCSAG_RATE } from './pocsag.js';
 import { P2000Receiver, p2000Demo, P2000_CENTER, P2000_RATE } from './flex.js';
 import { IsmReceiver, ismDemo, ISM_CENTER, ISM_RATE } from './ism.js';
+import { tpmsDemo } from './tpms.js';
+import { AcarsReceiver, acarsDemo, ACARS_CENTER, ACARS_RATE } from './acars.js';
+import { SondeReceiver, sondeDemo, SONDE_HOPS, SONDE_RATE } from './sonde.js';
 import { bindRecordings } from './ui/recordings.js';
 import { bindMapTab } from './ui/map-tab.js';
 import { bindAlertsTab } from './ui/alerts-tab.js';
@@ -52,6 +56,10 @@ const digital = new DigitalReceiver({
 const adsb = new AdsbReceiver();
 const ais = new AisReceiver();
 const aprs = new AprsReceiver();
+const pocsag = new PocsagReceiver();
+const sonde = new SondeReceiver();
+const acars = new AcarsReceiver();
+if (Array.isArray(settings.pocsagFreqs) && settings.pocsagFreqs.length) pocsag.setFreqs(settings.pocsagFreqs);
 const p2000 = new P2000Receiver();
 const ism = new IsmReceiver();
 const dab = new DabReceiver();
@@ -62,6 +70,9 @@ const JOBS = {
   ais: { rx: ais, rate: AIS_RATE, center: AIS_CENTER, label: 'Schepen · 162 MHz', tab: 'map' },
   aprs: { rx: aprs, rate: APRS_RATE, center: APRS_CENTER, label: 'APRS · 144,800 MHz', tab: 'map' },
   p2000: { rx: p2000, rate: P2000_RATE, center: P2000_CENTER, label: 'P2000 · 169,65 MHz', tab: 'alerts' },
+  sonde: { rx: sonde, rate: SONDE_RATE, center: SONDE_HOPS[0], label: 'Radiosondes · 400–406 MHz', tab: 'map' },
+  acars: { rx: acars, rate: ACARS_RATE, center: ACARS_CENTER, label: 'ACARS · 131,5–131,8 MHz', tab: 'alerts' },
+  pocsag: { rx: pocsag, rate: POCSAG_RATE, center: pocsagCenter(POCSAG_FREQS), label: 'POCSAG-pagers', tab: 'alerts' },
   ism: { rx: ism, rate: ISM_RATE, center: ISM_CENTER, label: '433 MHz-apparaten', tab: 'alerts' },
 };
 let job = null; // id of the running decoder, or null
@@ -122,7 +133,11 @@ function demoSignal() {
     aisDemo(0.08), // ships (161.975 / 162.025 MHz)
     aprsDemo(0.1), // radio amateurs (144.800 MHz)
     p2000Demo(0.1), // P2000 pager messages (169.650 MHz)
+    pocsagDemo(0.1), // POCSAG pager messages (DAPNET, 439.9875 MHz)
+    sondeDemo(0.08), // a weather balloon (RS41) on 402.70 MHz
+    acarsDemo(0.12), // ACARS messages (131.525 / 131.725 / 131.825 MHz)
     ismDemo(0.2), // 433 MHz thermometers and a doorbell
+    tpmsDemo(433_950_000), // tyre pressure sensors of cars passing by
     dabWaterfallDemo(0.3), // a DAB+ ensemble on channel 12C (the audio itself is simulated in the DAB worker)
     noise(0.02),
   );
@@ -217,7 +232,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, adsb, ais, aprs, p2000, ism, dab, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, dab, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -391,6 +406,10 @@ async function startJob(id, center) {
   }
   const j = JOBS[id];
   job = id;
+  if (id === 'sonde') {
+    sonde.setCenter(j.center);
+    sondeHop.at = 0;
+  }
   demodulator.setVolume(0);
   j.rx.start();
   await setRateAndFrequency(j.rate, j.center);
@@ -532,6 +551,26 @@ setInterval(() => {
   if (settings.airHop !== false && radio?.isPlaying() && now - air.lastLoud > 4000 && now - air.lastHop > 25000) airHop();
 }, 500);
 
+// Radiosondes: look through the band in three views until one is heard, then stay.
+const sondeHop = { index: 0, at: 0 };
+setInterval(() => {
+  if (job !== 'sonde' || !radio?.isPlaying()) return;
+  const now = Date.now();
+  if (sondeHop.at === 0) sondeHop.at = now;
+  const mhz = (JOBS.sonde.center / 1e6).toLocaleString('nl-NL');
+  if (now - sonde.lastFrame < 15_000) {
+    setJobLabel('sonde', `Radiosonde · ${mhz} MHz`);
+    return;
+  }
+  setJobLabel('sonde', `Radiosondes zoeken · ${mhz} MHz`);
+  if (now - sondeHop.at < 7000) return;
+  sondeHop.index = (sondeHop.index + 1) % SONDE_HOPS.length;
+  sondeHop.at = now;
+  const hz = SONDE_HOPS[sondeHop.index];
+  sonde.setCenter(hz);
+  startJob('sonde', hz);
+}, 1000);
+
 function setJobLabel(id, label) {
   if (JOBS[id].label === label) return;
   JOBS[id].label = label;
@@ -558,6 +597,9 @@ const app = {
   ais,
   aprs,
   p2000,
+  pocsag,
+  sonde,
+  acars,
   ism,
   recorder,
 };

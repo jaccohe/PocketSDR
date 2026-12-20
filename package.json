@@ -16,7 +16,11 @@
     "test:dab": "node scripts/dab-test.mjs",
     "test:aprs": "node scripts/aprs-test.mjs",
     "test:pad": "node scripts/pad-test.mjs",
-    "build:mbelib": "sh scripts/build-mbelib.sh"
+    "build:mbelib": "sh scripts/build-mbelib.sh",
+    "test:pocsag": "node scripts/pocsag-test.mjs",
+    "test:tpms": "node scripts/tpms-test.mjs",
+    "test:sonde": "node scripts/sonde-test.mjs",
+    "test:acars": "node scripts/acars-test.mjs"
   },
   "dependencies": {
     "@jtarrio/signals": "^0.10.2",
