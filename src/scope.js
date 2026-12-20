@@ -35,6 +35,8 @@ export class Scope {
     this.center = 100e6;
     this.rate = 1.024e6;
     this.bandwidth = 150e3;
+    // Where the demodulator listens, in Hz from the centre of the view.
+    this.marker = 0;
     this.smoothed = null;
     this.floor = null;
     this.onTap = null;
@@ -147,6 +149,10 @@ export class Scope {
     this.renderLabels();
   }
 
+  setMarker(offset) {
+    this.marker = offset;
+  }
+
   setBandwidth(bw) {
     this.bandwidth = bw;
   }
@@ -208,7 +214,7 @@ export class Scope {
     const b0 = this.lo * n;
     const bn = span * n;
     // Passband of the demodulator, centred on the tuned frequency.
-    const cx = ((0.5 - this.lo) / span) * w;
+    const cx = ((0.5 + this.marker / this.rate - this.lo) / span) * w;
     const bwPx = (this.bandwidth / this.rate / span) * w;
     ctx.fillStyle = 'rgba(80,160,255,0.15)';
     ctx.fillRect(cx - bwPx / 2, 0, bwPx, h);
