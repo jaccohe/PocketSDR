@@ -18,6 +18,31 @@
   <p id="status" class="status">Niet verbonden</p>
 
   <div id="rxView">
+  <div class="seg" id="rxMode" role="tablist" aria-label="Soort radio">
+    <button data-mode="fm" class="on">FM / AM</button>
+    <button data-mode="dab">DAB+</button>
+  </div>
+
+  <section id="dabView" class="dab" hidden>
+    <div class="dab-now">
+      <div id="dabLabel" class="dab-label">Geen zender gekozen</div>
+      <div id="dabMeta" class="dab-meta">Zoek eerst naar DAB+-zenders.</div>
+      <div class="dab-signal" title="Ontvangst"><div id="dabSignal"></div></div>
+      <div id="dabState" class="hint"></div>
+    </div>
+    <div class="transport">
+      <button id="dabPlay" class="primary" disabled>▶ Luister</button>
+      <button id="dabScan" class="secondary">🔎 Zoek DAB+ zenders</button>
+    </div>
+    <div id="dabScanBox" class="found" hidden>
+      <div class="found-head">
+        <span id="dabScanState" class="hint"></span>
+      </div>
+      <div class="progress"><div id="dabScanProgress"></div></div>
+    </div>
+    <ul id="dabList" class="dab-list"></ul>
+  </section>
+
   <section class="display">
     <div class="freq-row">
       <button class="step" data-dir="-1" aria-label="Lager">&minus;</button>
@@ -54,7 +79,7 @@
   </section>
 
   <section class="controls">
-    <label>Modus
+    <label class="fm-only">Modus
       <select id="mode">
         <option value="WBFM">FM-radio (WBFM)</option>
         <option value="NBFM">Smalband FM (NBFM)</option>
@@ -64,7 +89,7 @@
         <option value="CW">CW</option>
       </select>
     </label>
-    <label>Stapgrootte
+    <label class="fm-only">Stapgrootte
       <select id="stepSize">
         <option value="1000">1 kHz</option>
         <option value="5000">5 kHz</option>
@@ -82,7 +107,7 @@
       <input id="gain" type="range" min="0" max="50" step="0.5" value="30" disabled>
     </label>
     <label class="check"><input id="autoGain" type="checkbox" checked> Automatische versterking</label>
-    <label>Squelch <output id="squelchOut">uit</output>
+    <label class="fm-only">Squelch <output id="squelchOut">uit</output>
       <input id="squelch" type="range" min="0" max="6" step="0.5" value="0">
     </label>
     <label>Frequentiecorrectie (ppm)

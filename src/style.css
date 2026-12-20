@@ -295,3 +295,29 @@ footer { padding: 1rem; }
 .found-list .n small { color: var(--muted); display: block; font-size: .72rem; }
 .found-list .bars { color: var(--ok); letter-spacing: -.1em; font-size: .8rem; }
 .found-list .saved { color: var(--muted); font-size: .7rem; }
+
+/* Radio tab: FM / DAB+ switch */
+.seg { display: flex; gap: 0; margin: .25rem 1rem .5rem; border: 1px solid var(--line); border-radius: .6rem; overflow: hidden; }
+.seg button { flex: 1; padding: .55rem; border: 0; background: var(--panel); color: var(--muted); font-weight: 600; }
+.seg button.on { background: var(--accent); color: white; }
+#rxView.dab-mode .display, #rxView.dab-mode .presets, #rxView.dab-mode .fm-only,
+#rxView.dab-mode #play, #rxView.dab-mode #record { display: none; }
+#rxView.dab-mode .transport { margin-top: .5rem; }
+
+.dab { padding: 0 0 .5rem; }
+.dab-now { margin: 0 1rem .75rem; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--panel); }
+.dab-label { font-size: 1.5rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dab-meta { color: var(--muted); font-size: .9rem; margin: .2rem 0 .5rem; }
+.dab-signal { height: .35rem; border-radius: 999px; background: var(--line); overflow: hidden; }
+#dabSignal { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
+#dabState { margin-top: .4rem; min-height: 1.2em; }
+#dabScanBox { margin: .75rem 1rem 0; }
+#dabScanProgress { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.dab-list { list-style: none; margin: .75rem 0 0; padding: 0 1rem; display: grid; gap: .4rem; }
+.dab-list li.ens { color: var(--muted); font-size: .85rem; margin-top: .4rem; display: flex; justify-content: space-between; }
+.dab-list li.empty { color: var(--muted); font-size: .9rem; }
+.dab-list button.svc { width: 100%; display: flex; align-items: center; gap: .6rem; text-align: left; padding: .7rem .8rem; border-radius: .6rem; border: 1px solid var(--line); background: var(--panel); }
+.dab-list button.svc.current { border-color: var(--accent); }
+.dab-list .svc .n { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dab-list .svc small { color: var(--muted); font-weight: 400; display: block; font-size: .8rem; }
+.dab-list .svc .r { color: var(--muted); font-size: .8rem; white-space: nowrap; }

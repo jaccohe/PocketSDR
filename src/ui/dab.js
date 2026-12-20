@@ -1,0 +1,282 @@
+// DAB+ on the Radio tab: the FM / DAB+ switch, the station list, the band
+// scan and the "now playing" card.
+import { CHANNELS, PTY } from '../dab/tables.js';
+import { DabPlayer } from '../dab/player.js';
+
+const $ = (id) => document.getElementById(id);
+const STORE = 'pocketsdr.dab';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function bindDab(app) {
+  const s = app.settings;
+  const dab = app.dab;
+  let ensembles = load(); // [{ channel, hz, label, services: [{ sid, label, pty, bitrate }] }]
+  let current = s.dabLast ?? null; // { hz, sid }
+  let scanning = false;
+  let scanAbort = false;
+  let tunedHz = 0;
+
+  function load() {
+    try {
+      return JSON.parse(localStorage.getItem(STORE) ?? '[]');
+    } catch {
+      return [];
+    }
+  }
+  const save = () => localStorage.setItem(STORE, JSON.stringify(ensembles));
+  const channelName = (hz) => CHANNELS.find((c) => c.hz === hz)?.name ?? `${(hz / 1e6).toFixed(3)} MHz`;
+  const findService = (hz, sid) => ensembles.find((e) => e.hz === hz)?.services.find((x) => x.sid === sid);
+
+  // ---------- FM / DAB+ switch ----------
+
+  function setMode(mode) {
+    s.rxMode = mode;
+    app.save();
+    $('rxView').classList.toggle('dab-mode', mode === 'dab');
+    $('dabView').hidden = mode !== 'dab';
+    for (const b of $('rxMode').querySelectorAll('button')) b.classList.toggle('on', b.dataset.mode === mode);
+    renderNow();
+  }
+  for (const b of $('rxMode').querySelectorAll('button')) {
+    b.addEventListener('click', async () => {
+      if (b.dataset.mode === s.rxMode) return;
+      // Leaving DAB+: give the dongle back to the FM receiver.
+      if (b.dataset.mode === 'fm' && app.job === 'dab') await app.stopJob(true);
+      setMode(b.dataset.mode);
+    });
+  }
+
+  // ---------- Playing ----------
+
+  async function play(hz, sid) {
+    if (!DabPlayer.supported()) {
+      $('dabState').textContent = 'Deze browser kan geen DAB+-geluid afspelen (WebCodecs ontbreekt). Gebruik Chrome.';
+      return;
+    }
+    dab.player.resume(); // inside the tap, so audio is allowed
+    current = { hz, sid };
+    s.dabLast = current;
+    app.save();
+    dab.select(sid);
+    await tuneTo(hz);
+    renderNow();
+    renderList();
+  }
+
+  async function tuneTo(hz) {
+    const fresh = app.job !== 'dab';
+    if (!(await app.startJob('dab', hz))) return false;
+    if (fresh) await dab.setDemo(app.demo);
+    if (fresh || tunedHz !== hz) dab.tune(hz);
+    tunedHz = hz;
+    return true;
+  }
+
+  async function stop() {
+    if (app.job === 'dab') await app.stopJob(false);
+  }
+
+  $('dabPlay').addEventListener('click', () => {
+    if (app.job === 'dab' && !scanning) stop();
+    else if (current) play(current.hz, current.sid);
+  });
+
+  // ---------- Scan ----------
+
+  async function scan() {
+    if (scanning) {
+      scanAbort = true;
+      return;
+    }
+    dab.player.resume();
+    scanning = true;
+    scanAbort = false;
+    const wasSid = dab.sid;
+    dab.select(null);
+    $('dabScan').textContent = '■ Stop zoeken';
+    $('dabScanBox').hidden = false;
+    const found = [];
+    try {
+      for (let i = 0; i < CHANNELS.length && !scanAbort; i++) {
+        const ch = CHANNELS[i];
+        $('dabScanState').textContent = `Kanaal ${ch.name} (${i + 1} van ${CHANNELS.length})… ${found.length} ${found.length === 1 ? 'ensemble' : 'ensembles'} gevonden`;
+        $('dabScanProgress').style.width = `${(100 * i) / CHANNELS.length}%`;
+        if (!(await tuneTo(ch.hz))) break;
+        const e = await listen(ch);
+        if (e) {
+          found.push(e);
+          merge(e);
+          renderList();
+        }
+      }
+    } finally {
+      scanning = false;
+      $('dabScan').textContent = '🔎 Zoek DAB+ zenders';
+      $('dabScanProgress').style.width = '100%';
+      const n = found.reduce((a, e) => a + e.services.length, 0);
+      $('dabScanState').textContent = scanAbort
+        ? `Gestopt: ${n} zenders gevonden.`
+        : found.length
+          ? `${n} zenders gevonden in ${found.length} ${found.length === 1 ? 'ensemble' : 'ensembles'}. Tik op een zender om te luisteren.`
+          : 'Geen DAB+-zenders gevonden. Staat de antenne goed (liefst buiten of bij het raam)?';
+      if (!scanAbort && found.length) ensembles = ensembles.filter((e) => found.some((f) => f.hz === e.hz));
+      save();
+      renderList();
+      // Back to what was playing, or stop.
+      if (current && wasSid !== null) play(current.hz, current.sid);
+      else stop();
+    }
+  }
+
+  /** Waits on one channel for an ensemble and its service names. */
+  async function listen(ch) {
+    const t0 = Date.now();
+    let lastChange = t0;
+    let lastKey = '';
+    for (;;) {
+      if (scanAbort) return null;
+      await sleep(150);
+      const t = Date.now() - t0;
+      const st = dab.status;
+      const snap = dab.snapshot;
+      // No null symbols seen: no DAB here.
+      if (!st.synced && t > 1200) return snap.eid !== null ? toEnsemble(ch, snap) : null;
+      const key = JSON.stringify([snap.label, snap.services.map((x) => [x.label, x.ready])]);
+      if (key !== lastKey) {
+        lastKey = key;
+        lastChange = Date.now();
+      }
+      const complete = snap.label && snap.services.length && snap.services.every((x) => x.ready);
+      if (complete && Date.now() - lastChange > 1500) return toEnsemble(ch, snap);
+      if (t > 8000) return snap.services.length ? toEnsemble(ch, snap) : null;
+    }
+  }
+
+  function toEnsemble(ch, snap) {
+    return {
+      channel: ch.name,
+      hz: ch.hz,
+      label: snap.label || `Ensemble ${ch.name}`,
+      services: snap.services.filter((x) => x.dabPlus && x.ready).map(({ sid, label, pty, bitrate }) => ({ sid, label, pty, bitrate })),
+    };
+  }
+
+  function merge(e) {
+    if (!e.services.length) return;
+    const i = ensembles.findIndex((x) => x.hz === e.hz);
+    if (i >= 0) ensembles[i] = e;
+    else ensembles.push(e);
+    ensembles.sort((a, b) => a.hz - b.hz);
+  }
+
+  $('dabScan').addEventListener('click', scan);
+
+  // ---------- Live updates from the decoder ----------
+
+  dab.onEnsemble = (snap) => {
+    if (!scanning && app.job === 'dab' && snap.services.some((x) => x.ready)) {
+      const ch = CHANNELS.find((c) => c.hz === tunedHz);
+      if (ch) {
+        const e = toEnsemble(ch, snap);
+        const old = ensembles.find((x) => x.hz === e.hz);
+        // Keep services we know but have not heard yet this time.
+        if (old) for (const sv of old.services) if (!e.services.some((x) => x.sid === sv.sid)) e.services.push(sv);
+        e.services.sort((a, b) => a.label.localeCompare(b.label));
+        merge(e);
+        save();
+        renderList();
+      }
+    }
+    renderNow();
+  };
+  dab.onStatus = () => renderNow();
+  app.onJobChange(() => {
+    if (app.job !== 'dab') {
+      tunedHz = 0;
+      dab.setDemo(false);
+    }
+    renderNow();
+    renderList();
+  });
+
+  // ---------- Rendering ----------
+
+  function renderNow() {
+    const on = app.job === 'dab';
+    const sv = current && findService(current.hz, current.sid);
+    const ens = current && ensembles.find((e) => e.hz === current.hz);
+    $('dabLabel').textContent = scanning ? 'Zoeken…' : sv ? sv.label : 'Geen zender gekozen';
+    const meta = [];
+    if (sv) {
+      meta.push(`${ens.label} · ${ens.channel}`);
+      if (sv.pty) meta.push(PTY[sv.pty]);
+      if (sv.bitrate) meta.push(`${sv.bitrate} kbit/s`);
+    }
+    $('dabMeta').textContent = scanning ? 'Alle DAB+-kanalen (band III) aflopen' : meta.length ? meta.join(' · ') : ensembles.length ? 'Tik op een zender in de lijst.' : 'Zoek eerst naar DAB+-zenders.';
+    const st = dab.status;
+    const q = on && st.synced ? Math.max(0, Math.min(1, (st.quality - 0.3) / 0.6)) : 0;
+    $('dabSignal').style.width = `${Math.round(q * 100)}%`;
+    $('dabSignal').style.background = q > 0.5 ? 'var(--ok)' : q > 0.2 ? '#d29922' : 'var(--err)';
+    let state = '';
+    if (on && !scanning) {
+      const a = st.audio;
+      if (dab.player.error) state = dab.player.error;
+      else if (!st.synced) state = `Geen DAB-signaal op ${channelName(tunedHz)}…`;
+      else if (!a || !a.auOk || !dab.player.played) state = 'Signaal gevonden, geluid laden…';
+      else state = a.auBad > a.auOk / 10 ? 'Ontvangst hapert: probeer de antenne te verplaatsen.' : 'Ontvangst goed';
+    }
+    $('dabState').textContent = state;
+    $('dabPlay').disabled = !current && !on;
+    $('dabPlay').textContent = on && !scanning ? '■ Stop' : '▶ Luister';
+    $('dabPlay').classList.toggle('active', on && !scanning);
+    app.setJobLabel('dab', sv ? `DAB+ · ${sv.label}` : `DAB+ · ${channelName(tunedHz)}`);
+  }
+
+  function renderList() {
+    const ul = $('dabList');
+    ul.replaceChildren();
+    if (!ensembles.length) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = 'Nog geen DAB+-zenders. Druk op "Zoek DAB+ zenders" (duurt ongeveer een minuut).';
+      ul.append(li);
+      return;
+    }
+    for (const e of ensembles) {
+      const head = document.createElement('li');
+      head.className = 'ens';
+      head.innerHTML = '<span></span><span></span>';
+      head.children[0].textContent = e.label;
+      head.children[1].textContent = `kanaal ${e.channel}`;
+      ul.append(head);
+      for (const sv of e.services) {
+        const li = document.createElement('li');
+        const b = document.createElement('button');
+        b.className = 'svc';
+        b.classList.toggle('current', !!current && current.hz === e.hz && current.sid === sv.sid);
+        const n = document.createElement('span');
+        n.className = 'n';
+        n.textContent = sv.label;
+        if (sv.pty) {
+          const small = document.createElement('small');
+          small.textContent = PTY[sv.pty];
+          n.append(small);
+        }
+        const r = document.createElement('span');
+        r.className = 'r';
+        r.textContent = sv.bitrate ? `${sv.bitrate} kbit/s` : '';
+        b.append(n, r);
+        b.addEventListener('click', () => play(e.hz, sv.sid));
+        li.append(b);
+        ul.append(li);
+      }
+    }
+  }
+
+  setInterval(() => {
+    if (app.job === 'dab') renderNow();
+  }, 1000);
+
+  setMode(s.rxMode === 'dab' ? 'dab' : 'fm');
+  renderList();
+}
