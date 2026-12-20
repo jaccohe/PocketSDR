@@ -253,8 +253,9 @@
         <h2>🎧 Luchtvaartradio</h2>
         <button id="airStop" class="secondary" hidden>■ Stop</button>
       </div>
-      <p id="airNow" class="hint">Luister mee met de verkeerstoren (AM, 118–137 MHz). Tik op een frequentie.</p>
+      <p id="airNow" class="hint">Luister mee met de verkeerstoren (AM, 118–137 MHz). Kies een vliegveld en tik op een frequentie.</p>
       <label class="check"><input id="airHop" type="checkbox" checked> Vliegtuigen tussendoor bijwerken (de dongle springt in stiltes even naar 1090 MHz)</label>
+      <select id="airField" class="air-field" aria-label="Vliegveld"></select>
       <ul id="airList" class="air-list"></ul>
       <form id="airCustom" class="air-custom">
         <input id="airFreq" type="text" inputmode="decimal" placeholder="Andere frequentie, bv. 122,480" aria-label="Frequentie in MHz">
