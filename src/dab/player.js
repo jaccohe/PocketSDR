@@ -50,6 +50,7 @@ export class DabPlayer {
 
   async configure(cfg) {
     const key = `${cfg.sampleRate}/${cfg.sbr}/${cfg.ps}/${cfg.stereo}`;
+    this.rate = cfg.sampleRate; // output rate (with SBR: twice the AAC core rate)
     if (key === this.cfgKey && this.decoder?.state === 'configured') return true;
     this.closeDecoder();
     this.cfgKey = key;
@@ -95,8 +96,13 @@ export class DabPlayer {
 
   play(data) {
     const n = data.numberOfFrames;
-    const ch = data.numberOfChannels;
-    const buf = this.ac.createBuffer(2, n, data.sampleRate);
+    const ch = Math.max(1, data.numberOfChannels);
+    // Some Android decoders report a sample rate of 0 on their output. Each
+    // frame then lasted "Infinity" seconds, every frame was started anew 0.6 s
+    // ahead and the frames played over each other: the stutter. Use the rate
+    // from the super frame header then.
+    const rate = data.sampleRate > 0 ? data.sampleRate : this.rate || 48000;
+    const buf = this.ac.createBuffer(2, n, rate);
     let peak = 0;
     for (let c = 0; c < 2; c++) {
       const out = buf.getChannelData(c);
@@ -106,14 +112,14 @@ export class DabPlayer {
     data.close();
     if (!this.played) this.t0 = this.ac.currentTime;
     this.played++;
-    this.audioSeconds += n / data.sampleRate;
-    this.lastFormat = `${n}@${data.sampleRate}`;
+    this.audioSeconds += n / rate;
+    this.lastFormat = `${n}@${data.sampleRate}${rate !== data.sampleRate ? `→${rate}` : ''}`;
     this.level = 0.8 * this.level + 0.2 * peak;
     const src = this.ac.createBufferSource();
     src.buffer = buf;
     src.connect(this.gain);
     src.start(this.schedule());
-    this.at += n / data.sampleRate;
+    this.at += n / rate;
   }
 
   /** Start time for the next piece of audio. */
