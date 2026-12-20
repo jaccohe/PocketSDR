@@ -89,6 +89,7 @@ const air = {
   lastHop: 0,
   onChange: null,
   scanning: false, // going through the frequencies of an airfield
+  hopTo: 'acars', // where the last hop went: 'adsb' or 'acars' (the first goes to 1090)
   listen: (f) => listenAir(f),
   scan: (list) => scanAir(list),
   skip: () => skipAir(),
@@ -629,21 +630,37 @@ async function stopAir() {
 }
 
 /** In a silence, look at 1090 MHz for a moment so the map stays up to date. */
+// With ACARS on, the hops take turns: 1090 MHz (positions), then the ACARS
+// channels (a bit longer, and longer still while messages come in).
 async function airHop() {
+  const toAcars = settings.planesAcars !== false && air.hopTo === 'adsb';
+  air.hopTo = toAcars ? 'acars' : 'adsb';
   air.hopping = true;
   air.onChange?.();
   try {
     demodulator.setVolume(0);
-    adsb.start();
-    await setRateAndFrequency(ADSB_RATE, ADSB_FREQ);
-    await new Promise((r) => setTimeout(r, 2500));
-    adsb.stop();
+    if (toAcars) {
+      acars.start();
+      await setRateAndFrequency(ACARS_RATE, ACARS_CENTER);
+      const t0 = Date.now();
+      await new Promise((r) => setTimeout(r, 5000));
+      while (air.current && Date.now() - acars.lastMessage < 3000 && Date.now() - t0 < 15000) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      acars.stop();
+    } else {
+      adsb.start();
+      await setRateAndFrequency(ADSB_RATE, ADSB_FREQ);
+      await new Promise((r) => setTimeout(r, 2500));
+      adsb.stop();
+    }
     if (air.current && radio?.isPlaying()) {
       await rxTune(air.current.hz, SAMPLE_RATE);
       demodulator.setVolume(settings.volume / 100);
     }
   } finally {
     adsb.stop();
+    acars.stop();
     air.hopping = false;
     air.lastHop = Date.now();
     airScan.at = Date.now();
@@ -660,7 +677,7 @@ setInterval(() => {
     air.talking = talking;
     air.onChange?.();
   }
-  if (settings.airHop !== false && radio?.isPlaying() && now - air.lastLoud > 4000 && now - air.lastHop > 25000) airHop();
+  if (settings.airHop !== false && radio?.isPlaying() && now - air.lastLoud > 4000 && now - air.lastHop > (settings.planesAcars !== false ? 15000 : 25000)) airHop();
 }, 500);
 
 // Radiosondes: look through the band in three views until one is heard, then stay.

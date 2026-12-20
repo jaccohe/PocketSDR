@@ -126,7 +126,7 @@ export function bindAir(app) {
     $('airScan').hidden = scanning;
     $('airNow').textContent = cur
       ? app.air.hopping
-        ? `${cur.name}: even naar 1090 MHz voor de vliegtuigen…`
+        ? app.air.hopTo === 'acars' ? `${cur.name}: even naar 131 MHz voor ACARS-berichten…` : `${cur.name}: even naar 1090 MHz voor de vliegtuigen…`
         : scanning
           ? app.air.talking
             ? `Scan blijft staan: ${cur.name} · ${cur.ch ?? mhz(cur.hz)} MHz · er wordt gepraat`
