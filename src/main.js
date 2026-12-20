@@ -477,26 +477,18 @@ async function setRateAndFrequency(rate, hz) {
 // Narrowband listening sits beside the dongle's centre, never on it. The
 // RTL-SDR has a DC spike at its centre, and strong AM signals elsewhere in
 // view (a tower 300 kHz away) leak in there through second-order distortion:
-// on the centre you hear them, 200 kHz beside it you don't. The dongle only
-// retunes when the frequency leaves the usable part of the view, so tapping
-// and stepping just move the demodulator. FM broadcast stays centred.
+// on the centre you hear them, 200 kHz beside it you don't. The offset is
+// always the same, so the red line stays put on the scope and the spectrum
+// moves under it when you tune. FM broadcast stays centred.
 const RX_OFFSET = 200_000;
-const RX_KEEP = { min: 30_000, max: 400_000 };
-let rxCenter = null;
 
 function rxCenterFor(hz) {
-  if (settings.mode === 'WBFM') return hz;
-  if (rxCenter !== null) {
-    const d = Math.abs(hz - rxCenter);
-    if (d >= RX_KEEP.min && d <= RX_KEEP.max) return rxCenter;
-  }
-  return hz - RX_OFFSET;
+  return settings.mode === 'WBFM' ? hz : hz - RX_OFFSET;
 }
 
 /** Puts the dongle and demodulator on `hz` for listening; `rate` also resets the sample rate. */
 async function rxTune(hz, rate) {
   const c = rxCenterFor(hz);
-  rxCenter = c === hz ? null : c;
   scope.setCenter(c, SAMPLE_RATE);
   scope.setMarker(hz - c);
   demodulator?.setFrequencyOffset(hz - c);
