@@ -12,6 +12,14 @@ const SNR_DB = Number(process.env.SNR ?? 12);
 const FREQ = Number(process.env.FREQ ?? 3260); // Hz offset
 const FRAMES = Number(process.env.FRAMES ?? 30);
 const PPM = Number(process.env.PPM ?? 40); // sample clock error of the dongle
+// Single frequency network: a second transmitter ECHO samples later, ECHO_GAIN
+// times as strong (above 1: the later one is the strongest).
+const ECHO = Number(process.env.ECHO ?? 0);
+const ECHO_GAIN = Number(process.env.ECHO_GAIN ?? 1.6);
+// Samples the phone misses now and then (USB transfers not picked up in time):
+// with DROP=n, DROP_CHUNKS x 32 ms of samples go missing every n frames.
+const DROP = Number(process.env.DROP ?? 0);
+const DROP_CHUNKS = Number(process.env.DROP_CHUNKS ?? 1); // 32 ms each
 
 let seq = 0;
 const sent = [];
@@ -53,7 +61,7 @@ let snap = null;
 let status = null;
 const dec = new DabDecoder({
   onEnsemble: (s) => { snap = s; },
-  onAu: (au) => got.push(au),
+  onAu: (au) => { got.push(au); if (process.env.TRACE) process.stdout.write('a'); },
   onStatus: (s) => { status = s; },
   onDls: (t) => { if (t) dls = t; },
 });
@@ -70,7 +78,7 @@ let txPos = 0; // fractional read position in tx buffer
 function resampled(n) {
   while (txRe.length < txPos + n * (1 + PPM * 1e-6) + 2) {
     const fr = mod.frame();
-    const keep = Math.floor(txPos);
+    const keep = Math.max(0, Math.floor(txPos) - ECHO - 1);
     const re = new Float32Array(txRe.length - keep + fr.re.length);
     const im = new Float32Array(re.length);
     re.set(txRe.subarray(keep)); re.set(fr.re, txRe.length - keep);
@@ -84,11 +92,16 @@ function resampled(n) {
     const a = txPos - k;
     out.re[i] = txRe[k] * (1 - a) + txRe[k + 1] * a;
     out.im[i] = txIm[k] * (1 - a) + txIm[k + 1] * a;
+    if (ECHO && k >= ECHO) {
+      out.re[i] += ECHO_GAIN * (txRe[k - ECHO] * (1 - a) + txRe[k - ECHO + 1] * a);
+      out.im[i] += ECHO_GAIN * (txIm[k - ECHO] * (1 - a) + txIm[k - ECHO + 1] * a);
+    }
     txPos += step;
   }
   return out;
 }
 for (let f = 0; f < FRAMES; f++) {
+  if (process.env.TRACE) process.stdout.write(`\n${f}${status?.synced ? "" : " nosync"}: `);
   const fr = resampled(196_608);
   if (f === 0) {
     let p = 0;
@@ -116,7 +129,10 @@ for (let f = 0; f < FRAMES; f++) {
   }
   phase %= 2 * Math.PI;
   // Feed in chunks like the dongle does.
-  for (let o = 0; o < n; o += 65536) dec.process(I.subarray(o, o + 65536), Q.subarray(o, o + 65536));
+  for (let o = 0; o < n; o += 65536) {
+    if (DROP && f % DROP === DROP - 1 && o >= 65536 && o < 65536 * (1 + DROP_CHUNKS)) continue;
+    dec.process(I.subarray(o, o + 65536), Q.subarray(o, o + 65536));
+  }
   if (!selected && snap?.services.some((s) => s.ready && s.sid === 0x8201)) {
     dec.select(snap.services.find((s) => s.sid === 0x8201).subch);
     selected = true;

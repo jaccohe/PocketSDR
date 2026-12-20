@@ -10,33 +10,50 @@ function fireOk(buf) {
 }
 
 export class SuperframeDecoder {
-  /** @param {(au: Uint8Array, cfg: object) => void} onAu */
-  constructor(onAu) {
+  /**
+   * @param {(au: Uint8Array, cfg: object) => void} onAu
+   * @param {(seconds: number) => void} onGap audio time lost to bad AUs or super frames
+   */
+  constructor(onAu, onGap = () => {}) {
     this.onAu = onAu;
+    this.onGap = onGap;
     this.frames = [];
     this.synced = false;
-    this.stats = { superframes: 0, rsFail: 0, auOk: 0, auBad: 0 };
+    this.misses = 0;
+    this.stats = { superframes: 0, rsFail: 0, auOk: 0, auBad: 0, lost: 0 };
     this.config = null;
   }
 
   reset() {
     this.frames = [];
     this.synced = false;
+    this.misses = 0;
   }
 
   push(bytes) {
     this.frames.push(bytes.slice());
     if (this.frames.length > 5) this.frames.shift();
     if (this.frames.length < 5) return;
-    if (!this.synced && !fireOk(this.frames[0])) return;
-    const ok = this.decode();
-    if (ok) {
-      this.synced = true;
+    if (this.synced) {
+      // Once the position of the super frames is known it stays put: a damaged
+      // super frame is skipped, the next one starts five CIFs later anyway.
+      const ok = this.decode();
       this.frames = [];
-    } else if (this.synced) {
-      // Lost alignment: search again with a sliding window.
-      this.synced = false;
-      this.frames.shift();
+      if (ok) {
+        this.misses = 0;
+        return;
+      }
+      this.stats.lost++;
+      this.onGap(0.12);
+      if (++this.misses >= 4) this.synced = false; // really lost: search again
+      return;
+    }
+    // Searching: try every CIF as a start, after Reed-Solomon (the raw fire
+    // code alone rarely passes on a noisy signal).
+    if (this.decode()) {
+      this.synced = true;
+      this.misses = 0;
+      this.frames = [];
     }
   }
 
@@ -51,7 +68,7 @@ export class SuperframeDecoder {
       for (let j = 0; j < 120; j++) cw[j] = sf[i + j * N];
       const r = rsDecode(cw);
       if (r < 0) {
-        this.stats.rsFail++;
+        if (this.synced) this.stats.rsFail++;
         // Uncorrectable: continue, the AU CRCs will tell what is still good.
         continue;
       }
@@ -97,6 +114,8 @@ export class SuperframeDecoder {
     this.stats.auOk += good;
     this.config = cfg;
     for (const au of out) this.onAu(au, cfg);
+    // Keep the audio clock running over AUs that failed their CRC.
+    if (good < numAus) this.onGap((0.12 * (numAus - good)) / numAus);
     return true;
   }
 }
