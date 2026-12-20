@@ -1017,6 +1017,43 @@ async function tune(hz) {
   if (radio && !sweeping && !scanning && !job) await radio.setFrequency(hz);
 }
 
+// Receive filter width per mode. Channels on 27 MC are 10 kHz apart, on
+// airband 8.33 kHz and on PMR446 only 6.25 kHz, so the library's defaults
+// (AM 15 kHz, NBFM 10 kHz) let neighbouring conversations through.
+const BW_CHOICES = {
+  NBFM: [4000, 5000, 6000, 7500, 10000, 12500],
+  AM: [3000, 4000, 5000, 6000, 8000, 10000, 15000],
+  USB: [1800, 2400, 2800, 3500],
+  LSB: [1800, 2400, 2800, 3500],
+  CW: [250, 500, 1000],
+};
+const DEFAULT_BW = { NBFM: 7500, AM: 6000, USB: 2800, LSB: 2800, CW: 500 };
+
+function bandwidthFor(scheme) {
+  const bw = settings.bandwidth?.[scheme];
+  return BW_CHOICES[scheme]?.includes(bw) ? bw : DEFAULT_BW[scheme];
+}
+
+function renderBandwidth(scheme) {
+  const choices = BW_CHOICES[scheme];
+  $('bwRow').hidden = !choices;
+  if (!choices) return;
+  const sel = $('bandwidth');
+  sel.replaceChildren(...choices.map((hz) => {
+    const o = document.createElement('option');
+    o.value = String(hz);
+    o.textContent = `${String(hz / 1000).replace('.', ',')} kHz${hz === DEFAULT_BW[scheme] ? ' (standaard)' : ''}`;
+    return o;
+  }));
+  sel.value = String(bandwidthFor(scheme));
+  $('bwOut').textContent = hint(scheme, bandwidthFor(scheme));
+  function hint(s, bw) {
+    if (s === 'NBFM') return bw <= 6000 ? 'smal, tegen buurkanalen' : bw >= 10000 ? 'breed (marifoon/2m)' : '';
+    if (s === 'AM') return bw <= 6000 ? 'smal (27 MC, luchtvaart)' : bw >= 10000 ? 'breed (omroep)' : '';
+    return '';
+  }
+}
+
 function applyMode(scheme) {
   if (demodulator) {
     const current = demodulator.getMode();
@@ -1024,6 +1061,7 @@ function applyMode(scheme) {
     const mode = knownModes[scheme] ?? getMode(scheme);
     const params = modeParameters(mode);
     if (params.hasSquelch()) params.setSquelch(settings.squelch);
+    if (params.hasBandwidth() && DEFAULT_BW[scheme]) params.setBandwidth(bandwidthFor(scheme));
     demodulator.setMode(params.mode);
     const bw = params.hasBandwidth() ? params.getBandwidth() : 200_000;
     scope.setBandwidth(bw);
@@ -1032,6 +1070,7 @@ function applyMode(scheme) {
   settings.mode = scheme;
   $('mode').value = scheme;
   $('modeBadge').textContent = scheme;
+  renderBandwidth(scheme);
   if (scheme !== 'WBFM') $('stereoBadge').classList.add('off');
   saveSettings(settings);
   updateRds();
@@ -1286,7 +1325,7 @@ function scanModeFor(plan) {
 function applyScanMode() {
   if (!demodulator) return;
   const scheme = scanModeFor(currentPlan());
-  const params = modeParameters(getMode(scheme)).setBandwidth(MODE_BW[scheme]);
+  const params = modeParameters(getMode(scheme)).setBandwidth(Math.min(MODE_BW[scheme], bandwidthFor(scheme)));
   // The scanner decides itself when there is speech; the demodulator's squelch stays open.
   if (params.hasSquelch()) params.setSquelch(0);
   demodulator.setMode(params.mode);
@@ -1564,7 +1603,6 @@ function bindScanUi() {
   $('scanMode').addEventListener('change', () => {
     prefs.modes[currentPlan().id] = $('scanMode').value;
     saveSettings(settings);
-    if (scanning) applyScanMode();
   });
   const th = $('scanThreshold');
   const showTh = () => ($('scanThresholdOut').textContent = `${prefs.threshold} dB boven ruis`);
@@ -1912,6 +1950,11 @@ function bindUi() {
     settings.step = DEFAULT_STEP[scheme];
     saveSettings(settings);
   });
+  $('bandwidth').addEventListener('change', () => {
+    const scheme = $('mode').value;
+    settings.bandwidth = { ...settings.bandwidth, [scheme]: Number($('bandwidth').value) };
+    applyMode(scheme);
+  });
   $('stepSize').addEventListener('change', () => {
     settings.step = Number($('stepSize').value);
     saveSettings(settings);
@@ -1998,7 +2041,8 @@ function restoreUi() {
   $('ppm').value = String(settings.ppm);
   $('biasTee').checked = settings.biasTee;
   scope.setCenter(settings.frequency, SAMPLE_RATE);
-  scope.setBandwidth(settings.mode === 'WBFM' ? 150_000 : 10_000);
+  scope.setBandwidth(settings.mode === 'WBFM' ? 150_000 : bandwidthFor(settings.mode) ?? 10_000);
+  renderBandwidth(settings.mode);
   renderPresets();
 
   const ok = 'usb' in navigator;

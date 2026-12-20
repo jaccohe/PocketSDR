@@ -33,7 +33,7 @@ export const PLANS = [
   { id: 'dpmr', name: 'dPMR446 digitaal (32 kanalen)', label: 'dPMR', channels: DPMR, half: 2200, modes: ['NBFM'] },
 ];
 
-export const MODE_BW = { AM: 8000, NBFM: 6000 };
+export const MODE_BW = { AM: 6000, NBFM: 6000 };
 
 /** Sample rate, centre frequency and FFT size that cover a plan in one view. */
 export function planTuning(plan) {
