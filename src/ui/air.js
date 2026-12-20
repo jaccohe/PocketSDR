@@ -70,6 +70,21 @@ export function bindAir(app) {
     app.save();
   });
 
+  s.airScanAtis ??= false;
+  $('airScanAtis').checked = s.airScanAtis;
+  $('airScanAtis').addEventListener('change', () => {
+    s.airScanAtis = $('airScanAtis').checked;
+    app.save();
+    if (app.air.scanning) app.air.scan(scanList());
+  });
+
+  /** The frequencies of the chosen airfield that the scan goes through. */
+  function scanList() {
+    const all = AIRFIELDS.find((a) => a.name === sel.value).freqs;
+    const list = s.airScanAtis ? all : all.filter((f) => !/ATIS/i.test(f.name));
+    return list.length ? list : all;
+  }
+
   // Airfield picker.
   const sel = $('airField');
   for (const a of AIRFIELDS) {
@@ -82,6 +97,7 @@ export function bindAir(app) {
   sel.addEventListener('change', () => {
     s.airField = sel.value;
     app.save();
+    if (app.air.scanning) app.air.scan(scanList());
     render();
   });
 
@@ -104,15 +120,24 @@ export function bindAir(app) {
       li.append(b);
       ul.append(li);
     }
+    const scanning = app.air.scanning;
     $('airStop').hidden = !cur;
+    $('airSkip').hidden = !scanning;
+    $('airScan').hidden = scanning;
     $('airNow').textContent = cur
       ? app.air.hopping
         ? `${cur.name}: even naar 1090 MHz voor de vliegtuigen…`
-        : `${cur.name} · ${cur.ch ?? mhz(cur.hz)} MHz · ${app.air.talking ? 'er wordt gepraat' : 'stil (squelch dicht)'}`
-      : 'Luister mee met de verkeerstoren (AM, 118–137 MHz). Kies een vliegveld en tik op een frequentie.';
+        : scanning
+          ? app.air.talking
+            ? `Scan blijft staan: ${cur.name} · ${cur.ch ?? mhz(cur.hz)} MHz · er wordt gepraat`
+            : `Scannen… ${cur.name}`
+          : `${cur.name} · ${cur.ch ?? mhz(cur.hz)} MHz · ${app.air.talking ? 'er wordt gepraat' : 'stil (squelch dicht)'}`
+      : 'Luister mee met de verkeerstoren (AM, 118–137 MHz). Kies een vliegveld en tik op een frequentie, of op Scan om langs alle frequenties te gaan.';
   }
 
   $('airStop').addEventListener('click', () => app.air.stop());
+  $('airScan').addEventListener('click', () => app.air.scan(scanList()));
+  $('airSkip').addEventListener('click', () => app.air.skip());
   $('airCustom').addEventListener('submit', (e) => {
     e.preventDefault();
     const v = parseFloat($('airFreq').value.replace(',', '.'));

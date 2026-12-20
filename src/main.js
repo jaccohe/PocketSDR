@@ -31,6 +31,7 @@ import { bindAlertsTab } from './ui/alerts-tab.js';
 import { bindDab } from './ui/dab.js';
 import { bindAir } from './ui/air.js';
 import { bindMarine } from './ui/marine.js';
+import { bindAcars } from './ui/acars-panel.js';
 import { DabReceiver } from './dab/receiver.js';
 import { dabWaterfallDemo } from './dab/demo.js';
 import { DAB_RATE } from './dab/tables.js';
@@ -76,7 +77,6 @@ const JOBS = {
   aprs: { rx: aprs, rate: APRS_RATE, center: APRS_CENTER, label: 'APRS · 144,800 MHz', tab: 'map' },
   p2000: { rx: p2000, rate: P2000_RATE, center: P2000_CENTER, label: 'P2000 · 169,65 MHz', tab: 'alerts' },
   sonde: { rx: sonde, rate: SONDE_RATE, center: SONDE_HOPS[0], label: 'Radiosondes · 400–406 MHz', tab: 'map' },
-  acars: { rx: acars, rate: ACARS_RATE, center: ACARS_CENTER, label: 'ACARS · 131,5–131,8 MHz', tab: 'alerts' },
   pocsag: { rx: pocsag, rate: POCSAG_RATE, center: pocsagCenter(POCSAG_FREQS), label: 'POCSAG-pagers', tab: 'alerts' },
   ism: { rx: ism, rate: ISM_RATE, center: ISM_CENTER, label: '433 MHz-apparaten', tab: 'alerts' },
 };
@@ -88,7 +88,10 @@ const air = {
   lastLoud: 0,
   lastHop: 0,
   onChange: null,
+  scanning: false, // going through the frequencies of an airfield
   listen: (f) => listenAir(f),
+  scan: (list) => scanAir(list),
+  skip: () => skipAir(),
   stop: () => stopAir(),
 };
 
@@ -358,7 +361,7 @@ function setStatus(text, isError = false) {
 function activity() {
   if (!radio?.isPlaying()) return null;
   if (job) return { text: JOBS[job].label, tab: JOBS[job].tab };
-  if (air.current) return { text: `Luchtvaart · ${air.current.name}`, tab: 'map' };
+  if (air.current) return { text: `Luchtvaart${air.scanning ? ' scan' : ''} · ${air.current.name}`, tab: 'map' };
   if (marine.active) return { text: marineActivity(), tab: 'map' };
   if (scanning) return { text: `Scanner · ${currentPlan().label}`, tab: 'scan' };
   if (sweeping) return { text: 'Band sweep', tab: 'sweep' };
@@ -473,6 +476,7 @@ function endJob() {
   if (!job) return;
   if (JOBS[job].buffersPerSecond) radio?.setOptions({});
   JOBS[job].rx.stop();
+  if (job === 'adsb') endPlaneHop();
   job = null;
   onJobChange();
 }
@@ -490,6 +494,7 @@ function endAir() {
   if (!air.current) return;
   air.current = null;
   air.talking = false;
+  air.scanning = false;
   air.onChange?.();
   updateNow();
 }
@@ -497,6 +502,7 @@ function endAir() {
 async function listenAir(f) {
   if (air.hopping) return;
   endMarine();
+  air.scanning = false;
   if (sweeping) await stopSweepAndWait();
   if (scanning) await stopScan();
   if (job) await stopJob(true);
@@ -527,6 +533,70 @@ async function listenAir(f) {
   updateNow();
 }
 
+// Airband scan: like the walkie-talkie scanner, but the tower frequencies are
+// too far apart for one view, so the dongle steps from one to the next. It
+// listens a moment on each; when the squelch opens it stays until the
+// conversation has been quiet for a few seconds.
+const AIR_DWELL = 500; // ms on a quiet channel
+const AIR_SETTLE = 300; // ms of audio after retuning that still belongs to the previous channel
+const AIR_HANG = 2500; // ms of silence before moving on
+const airScan = { list: [], index: 0, at: 0, busy: false, skipped: new Set() };
+
+async function scanAir(list) {
+  if (!list.length) return;
+  await listenAir(list[0]);
+  if (!air.current) return;
+  airScan.list = list;
+  airScan.index = 0;
+  airScan.at = Date.now();
+  airScan.skipped = new Set();
+  air.scanning = true;
+  air.onChange?.();
+  updateNow();
+}
+
+/** While scanning: leave this channel (and skip it for the rest of the scan). */
+function skipAir() {
+  if (!air.scanning || !air.current) return;
+  airScan.skipped.add(air.current.hz);
+  if (airScan.skipped.size >= airScan.list.length) airScan.skipped.clear();
+  airStep();
+}
+
+async function airStep() {
+  const n = airScan.list.length;
+  let i = airScan.index;
+  for (let k = 0; k < n; k++) {
+    i = (i + 1) % n;
+    if (!airScan.skipped.has(airScan.list[i].hz)) break;
+  }
+  airScan.index = i;
+  const f = airScan.list[i];
+  airScan.busy = true;
+  try {
+    air.current = f;
+    air.talking = false;
+    air.lastLoud = 0;
+    settings.frequency = f.hz;
+    scope.setCenter(f.hz, SAMPLE_RATE);
+    await radio.setFrequency(f.hz);
+  } finally {
+    airScan.at = Date.now();
+    airScan.busy = false;
+  }
+  air.onChange?.();
+  updateNow();
+}
+
+setInterval(() => {
+  if (!air.scanning || !air.current || air.hopping || airScan.busy || !radio?.isPlaying()) return;
+  const now = Date.now();
+  if (air.lastLoud > airScan.at + AIR_SETTLE) {
+    if (now - air.lastLoud < AIR_HANG) return; // someone is talking: stay
+  } else if (now - airScan.at < AIR_DWELL) return;
+  airStep();
+}, 100);
+
 async function stopAir() {
   if (!air.current) return;
   endAir();
@@ -551,6 +621,7 @@ async function airHop() {
     adsb.stop();
     air.hopping = false;
     air.lastHop = Date.now();
+    airScan.at = Date.now();
     air.onChange?.();
   }
 }
@@ -558,7 +629,8 @@ async function airHop() {
 setInterval(() => {
   if (!air.current || air.hopping) return;
   const now = Date.now();
-  const talking = now - air.lastLoud < 1500;
+  // While scanning, audio just after retuning still belongs to the previous channel.
+  const talking = now - air.lastLoud < 1500 && !(air.scanning && air.lastLoud <= airScan.at + AIR_SETTLE);
   if (talking !== air.talking) {
     air.talking = talking;
     air.onChange?.();
@@ -585,6 +657,62 @@ setInterval(() => {
   sonde.setCenter(hz);
   startJob('sonde', hz);
 }, 1000);
+
+// Aircraft with ACARS: one dongle can't hear 1090 and 131 MHz at once, so it
+// takes turns. ACARS stays on a little longer while messages come in (a long
+// message comes as several blocks in a row).
+const ADSB_SLOT = 20_000;
+const ACARS_SLOT = 12_000;
+const ACARS_MAX = 30_000;
+const planeHop = { acars: false, at: 0, busy: false };
+const ADSB_LABEL = JOBS.adsb.label;
+
+function endPlaneHop() {
+  acars.stop();
+  planeHop.acars = false;
+  planeHop.at = 0;
+  JOBS.adsb.label = ADSB_LABEL;
+}
+
+async function planeSwitch(toAcars) {
+  planeHop.busy = true;
+  try {
+    if (toAcars) {
+      adsb.stop();
+      acars.start();
+      await setRateAndFrequency(ACARS_RATE, ACARS_CENTER);
+    } else {
+      acars.stop();
+      adsb.start();
+      await setRateAndFrequency(ADSB_RATE, ADSB_FREQ);
+    }
+    // Stopped or switched to something else while retuning.
+    if (job !== 'adsb') {
+      acars.stop();
+      return;
+    }
+    planeHop.acars = toAcars;
+    planeHop.at = Date.now();
+    setJobLabel('adsb', toAcars ? 'Vliegtuigen · ACARS 131,7 MHz' : ADSB_LABEL);
+  } finally {
+    planeHop.busy = false;
+  if (marine.active) return { text: marineActivity(), tab: 'map' };
+  }
+}
+
+setInterval(() => {
+  if (job !== 'adsb' || !radio?.isPlaying() || planeHop.busy || restarting) return;
+  const now = Date.now();
+  if (planeHop.at === 0) planeHop.at = now;
+  const on = settings.planesAcars !== false;
+  if (!planeHop.acars) {
+    if (on && now - planeHop.at >= ADSB_SLOT) planeSwitch(true);
+    return;
+  }
+  const t = now - planeHop.at;
+  const talking = now - acars.lastMessage < 4000;
+  if (!on || t >= ACARS_MAX || (t >= ACARS_SLOT && !talking)) planeSwitch(false);
+}, 500);
 
 // ---------- Marifoon next to AIS (map tab, ships) ----------
 
@@ -1909,6 +2037,7 @@ bindAlertsTab(app);
 bindDab(app);
 bindAir(app);
 bindMarine(app);
+bindAcars(app);
 restoreUi();
 if (settings.tab && VIEW_IDS[settings.tab]) showTab(settings.tab);
 updateNow();

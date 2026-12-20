@@ -1,6 +1,6 @@
 // Network-first service worker: always fetch fresh files (bypassing the
 // browser's HTTP cache), and fall back to the cached copy only when offline.
-const CACHE = 'pocketsdr-v12';
+const CACHE = 'pocketsdr-v13';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) =>

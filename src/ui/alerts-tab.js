@@ -1,17 +1,15 @@
 // The alerts tab: P2000 and POCSAG pager messages, and 433 MHz devices.
+// (ACARS lives on the map tab, with the aircraft: see acars-panel.js.)
 
 import { SERVICE_NAMES } from '../flex.js';
 import { pocsagCenter, pocsagFits, POCSAG_FREQS } from '../pocsag.js';
-import { LABELS, icaoCallsign } from '../acars.js';
 
 const KINDS = {
   p2000: { job: 'p2000', start: '▶ Start P2000', seg: 'segP2000', panel: 'p2000Panel' },
   pocsag: { job: 'pocsag', start: '▶ Start POCSAG', seg: 'segPocsag', panel: 'pocsagPanel' },
-  acars: { job: 'acars', start: '▶ Start ACARS', seg: 'segAcars', panel: 'acarsPanel' },
   ism: { job: 'ism', start: '▶ Start 433 MHz', seg: 'segIsm', panel: 'ismPanel' },
 };
 const POCSAG_KEY = 'pocketsdr.pocsag';
-const ACARS_KEY = 'pocketsdr.acars';
 const mhz = (hz) => (hz / 1e6).toLocaleString('nl-NL', { minimumFractionDigits: 3, maximumFractionDigits: 4 });
 
 const $ = (id) => document.getElementById(id);
@@ -225,78 +223,6 @@ export function bindAlertsTab(app) {
     if (visible && kind === 'pocsag') renderPocsag();
   };
 
-  // ---------- ACARS ----------
-
-  let acarsMsgs = [];
-  try {
-    acarsMsgs = JSON.parse(localStorage.getItem(ACARS_KEY) ?? '[]');
-  } catch { /* start empty */ }
-  $('acarsFilter').value = s.acarsFilter ?? '';
-  $('acarsEmpty').checked = !!s.acarsEmpty;
-  $('acarsFilter').addEventListener('input', () => {
-    s.acarsFilter = $('acarsFilter').value;
-    app.save();
-    renderAcars();
-  });
-  $('acarsEmpty').addEventListener('change', () => {
-    s.acarsEmpty = $('acarsEmpty').checked;
-    app.save();
-    renderAcars();
-  });
-
-  function renderAcars() {
-    const words = ($('acarsFilter').value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const list = acarsMsgs.filter((m) => (s.acarsEmpty || m.text) && (!words.length || words.every((w) => `${m.flight} ${m.reg} ${m.text} ${m.label}`.toLowerCase().includes(w))));
-    const ul = $('acarsList');
-    ul.replaceChildren();
-    for (const m of list.slice(0, 150)) {
-      const li = document.createElement('li');
-      li.className = 'msg';
-      if (Date.now() - m.time < 3000) li.classList.add('new');
-      const head = document.createElement('div');
-      head.className = 'msg-head';
-      const who = document.createElement('span');
-      who.textContent = `${m.downlink ? '↑' : '↓'} ${m.flight || m.reg || '?'}${m.flight && m.reg ? ` · ${m.reg}` : ''}`;
-      head.append(who);
-      const cs = icaoCallsign(m.flight);
-      const plane = cs && [...app.adsb.aircraft.values()].find((a) => a.callsign === cs && a.lat !== null);
-      if (plane && app.showAircraft) {
-        const b = document.createElement('button');
-        b.className = 'chip-btn on';
-        b.textContent = '✈ op de kaart';
-        b.addEventListener('click', () => app.showAircraft(cs));
-        head.append(b);
-      }
-      const time = document.createElement('time');
-      time.textContent = dayLabel(m.time) + hhmmss(m.time);
-      head.append(time);
-      const text = document.createElement('div');
-      text.className = 'msg-text';
-      text.textContent = m.text || '(geen tekst)';
-      const caps = document.createElement('div');
-      caps.className = 'msg-caps';
-      caps.textContent = `${m.label}${LABELS[m.label] ? ` (${LABELS[m.label]})` : ''} · ${m.downlink ? 'van het vliegtuig' : 'van de grond'} · ${(m.freq / 1e6).toLocaleString('nl-NL', { minimumFractionDigits: 3 })} MHz`;
-      li.append(head, text, caps);
-      ul.append(li);
-    }
-    let t = '';
-    if (app.job === 'acars') {
-      t = app.acars.lastMessage && Date.now() - app.acars.lastMessage < 60_000 ? `ACARS ontvangen ✓ (${app.acars.stats.messages} berichten)` : 'Luisteren op 131,525, 131,725 en 131,825 MHz… nog geen ACARS gehoord.';
-    } else if (!acarsMsgs.length) t = 'Druk op Start om berichten van vliegtuigen te ontvangen.';
-    if (acarsMsgs.length && list.length < acarsMsgs.length) t += ` ${acarsMsgs.length - list.length} berichten verborgen (filter of zonder tekst).`;
-    $('acarsState').textContent = t.trim();
-  }
-
-  app.acars.onMessage = (m) => {
-    if (acarsMsgs.some((x) => x.reg === m.reg && x.text === m.text && x.label === m.label && m.time - x.time < 60_000)) return;
-    acarsMsgs.unshift({ reg: m.reg, flight: m.flight, label: m.label, bid: m.bid, downlink: m.downlink, text: m.text, freq: m.freq, time: m.time });
-    if (acarsMsgs.length > MAX_MESSAGES) acarsMsgs.length = MAX_MESSAGES;
-    try {
-      localStorage.setItem(ACARS_KEY, JSON.stringify(acarsMsgs.slice(0, 150)));
-    } catch { /* storage full */ }
-    if (visible && kind === 'acars') renderAcars();
-  };
-
   // ---------- 433 MHz ----------
 
   const events = [];
@@ -406,7 +332,6 @@ export function bindAlertsTab(app) {
   function render() {
     if (kind === 'p2000') renderP2000();
     else if (kind === 'pocsag') renderPocsag();
-    else if (kind === 'acars') renderAcars();
     else renderIsm();
   }
 
@@ -450,7 +375,6 @@ export function bindAlertsTab(app) {
     if (!visible) return;
     if (kind === 'ism') renderIsm();
     else if (kind === 'pocsag') renderPocsag();
-    else if (kind === 'acars') renderAcars();
     else updateP2000State();
   }, 5000);
   setKind(kind);
