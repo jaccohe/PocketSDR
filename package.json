@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview --host",
+    "test:digital": "node scripts/digital-selftest.mjs",
+    "build:mbelib": "sh scripts/build-mbelib.sh"
   },
   "dependencies": {
     "@jtarrio/signals": "^0.10.2",

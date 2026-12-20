@@ -9,6 +9,9 @@ import { Scope } from './scope.js';
 import { Sweeper, SweepView, SWEEP_RATE, HOP_HZ, BANDS, guessMode, channelAt } from './sweep.js';
 import { ChannelScanner, PLANS, MODE_BW, planTuning, channelName } from './scanner.js';
 import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.js';
+import { DigitalReceiver, VoicePlayer } from './digital/receiver.js';
+import { AmbeDecoder } from './digital/ambe.js';
+import { dmrDemo } from './digital/demo.js';
 
 const $ = (id) => document.getElementById(id);
 const SAMPLE_RATE = 1_024_000;
@@ -21,6 +24,14 @@ let demodulator = null;
 let spectrum = null;
 let sweeper = null;
 const scanner = new ChannelScanner();
+const voicePlayer = new VoicePlayer();
+let ambe = null; // AMBE+2 voice decoder, loaded the first time it is needed
+let ambeLoading = null;
+const digital = new DigitalReceiver({
+  onCall: (call) => onDigitalCall(call),
+  onEnd: () => onDigitalCall(null),
+  onVoice: (frames, call) => playDigitalVoice(frames, call),
+});
 let demo = false;
 let wakeLock = null;
 const knownModes = {};
@@ -44,6 +55,7 @@ function demoSignal() {
     talk(19, 5, 3, modulateAM(26_665_000, 0.05, voice(520))), // kanaal 51
     talk(13, 4, 2, modulateFM(446_006_250, 2_500, 0.08, voice(750))), // PMR 1
     talk(21, 6, 9, modulateFM(446_093_750, 2_500, 0.05, voice(680))), // PMR 8
+    dmrDemo(446_031_250, 0.06, 11, 5), // PMR 3: a DMR446 portable (silent voice frames)
     modulateAM(118_100_000, 0.2, tone(500, 0.5)),
     modulateAM(124_350_000, 0.08, tone(700, 0.5)),
     modulateAM(132_500_000, 0.12, tone(400, 0.5)),
@@ -132,7 +144,7 @@ async function buildRadio(useDemo) {
   sweeper = new Sweeper();
   const provider = useDemo ? new RtlProvider(new FakeRtlDeviceProvider(demoSignal())) : new RtlProvider();
   // The scanner goes first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(scanner, demodulator, spectrum, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, demodulator, spectrum, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -537,8 +549,77 @@ function onScanChange() {
   if (!scanning || !demodulator) return;
   const plan = currentPlan();
   if (scanner.current !== null) demodulator.setFrequencyOffset(plan.channels[scanner.current].hz - scanTuning.center);
-  demodulator.setVolume(scanner.busy ? settings.volume / 100 : 0);
+  applyDigital();
+  applyScanVolume();
   updateScanUi();
+}
+
+// ---------- Digital voice (DMR, dPMR) ----------
+
+let digitalCall = null;
+
+/** Which digital decoder fits the scanned band: DMR446 shares the PMR446 channels. */
+function digitalProto(plan) {
+  return plan.id === 'pmr' ? 'dmr' : plan.id === 'dpmr' ? 'dpmr' : null;
+}
+
+function applyDigital() {
+  const plan = currentPlan();
+  const proto = scanning && scanner.current !== null ? digitalProto(plan) : null;
+  if (!proto) digital.configure(null, null, 0);
+  else digital.configure(proto, scanTuning.center, plan.channels[scanner.current].hz - scanTuning.center);
+  if (proto) loadAmbe();
+}
+
+function loadAmbe() {
+  ambeLoading ??= AmbeDecoder.load(new URL('mbelib.wasm', document.baseURI))
+    .then((d) => {
+      ambe = d;
+      updateScanDigital();
+    })
+    .catch((err) => {
+      console.error(err);
+      ambeLoading = null;
+    });
+}
+
+/** FM noise off while a digital call is on; the decoded voice plays instead. */
+function applyScanVolume() {
+  const vol = settings.volume / 100;
+  demodulator?.setVolume(scanning && scanner.busy && !digitalCall ? vol : 0);
+  voicePlayer.setVolume(vol);
+}
+
+function onDigitalCall(call) {
+  if (call && !digitalCall) ambe?.reset();
+  digitalCall = call;
+  applyScanVolume();
+  updateScanDigital();
+}
+
+function playDigitalVoice(frames, call) {
+  if (!ambe || !call || call.encrypted) return;
+  for (const f of frames) voicePlayer.play(ambe.decode(f).audio);
+}
+
+function updateScanDigital() {
+  const el = $('scanDigital');
+  const c = digitalCall;
+  el.hidden = !c;
+  if (!c) return;
+  const parts = [c.proto];
+  if (c.cc !== null) parts.push(`kleurcode ${c.cc}`);
+  if (c.src !== null || c.dst !== null) {
+    const to = c.dst === null ? '?' : c.group ? `groep ${c.dst}` : `${c.dst}`;
+    parts.push(`${c.src ?? '?'} → ${to}`);
+  }
+  if (c.emergency) parts.push('NOOD');
+  let line2;
+  if (c.encrypted) line2 = '🔒 Versleuteld: de spraak is niet te verstaan.';
+  else if (!ambe) line2 = 'Spraakdecoder laden…';
+  else line2 = '🔊 Digitale spraak';
+  el.replaceChildren(document.createTextNode(parts.join(' · ')), document.createElement('br'), document.createTextNode(line2));
+  el.classList.toggle('locked', !!c.encrypted);
 }
 scanner.onChange = onScanChange;
 
@@ -577,6 +658,7 @@ function endScan() {
   if (!scanning) return;
   scanning = false;
   scanner.stop();
+  applyDigital();
   demodulator?.setFrequencyOffset(0);
   if (rxMode) demodulator?.setMode(rxMode);
   updateScanUi();
@@ -844,7 +926,8 @@ function bindUi() {
     $('scanVolume').value = $('volume').value;
     $('scanVolumeOut').textContent = `${settings.volume}%`;
     // Stay quiet while sweeping, or while the scanner has nothing to play.
-    if (!sweeping && !(scanning && !scanner.busy)) demodulator?.setVolume(settings.volume / 100);
+    if (scanning) applyScanVolume();
+    else if (!sweeping) demodulator?.setVolume(settings.volume / 100);
     saveSettings(settings);
   });
 
