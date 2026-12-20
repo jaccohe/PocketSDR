@@ -604,6 +604,8 @@ async function airStep() {
     air.talking = false;
     air.lastLoud = 0;
     settings.frequency = f.hz;
+    $('freq').value = formatMHz(f.hz);
+    fullInfo();
     await rxTune(f.hz);
   } finally {
     airScan.at = Date.now();
@@ -2103,6 +2105,10 @@ function frame() {
     const half = FFT_SIZE / 2;
     shifted.set(specBuf.subarray(half), 0);
     shifted.set(specBuf.subarray(0, half), half);
+    // Hide the dongle's DC spike at the centre of the view: since narrowband
+    // listening sits beside it, it would look like a station next to yours.
+    const fill = (shifted[half - 7] + shifted[half + 7]) / 2;
+    for (let i = half - 6; i <= half + 6; i++) shifted[i] = fill;
     scope.draw(shifted);
   }
   requestAnimationFrame(frame);
