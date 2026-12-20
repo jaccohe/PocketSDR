@@ -250,7 +250,7 @@ async function buildRadio(useDemo) {
   });
   await radio.ready?.();
   await radio.setSampleRate(SAMPLE_RATE);
-  await radio.setFrequency(settings.frequency);
+  await rxTune(settings.frequency);
   await radio.setFrequencyCorrection(settings.ppm);
   await radio.setGain(settings.autoGain ? null : settings.gain);
   await radio.enableBiasTee(settings.biasTee);
@@ -313,6 +313,9 @@ async function startStop() {
       await buildRadio(false);
     }
     setStatus('Verbinden…');
+    // A marifoon or decoder session may have left the dongle elsewhere.
+    await radio.setSampleRate(SAMPLE_RATE);
+    await rxTune(settings.frequency);
     await radio.start();
   } catch (err) {
     setStatus(describeError(err), true);
@@ -440,13 +443,13 @@ async function stopJob(keepRadio = false) {
   endJob();
   if (!radio?.isPlaying()) return;
   if (keepRadio) {
-    await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
+    await rxTune(settings.frequency, SAMPLE_RATE);
     demodulator.setVolume(settings.volume / 100);
     setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   } else {
     await radio.stop();
     await radio.setSampleRate(SAMPLE_RATE);
-    await radio.setFrequency(settings.frequency);
+    await rxTune(settings.frequency);
   }
 }
 
@@ -469,6 +472,37 @@ async function setRateAndFrequency(rate, hz) {
   }
   await radio.setSampleRate(rate);
   await radio.setFrequency(hz);
+}
+
+// Narrowband listening sits beside the dongle's centre, never on it. The
+// RTL-SDR has a DC spike at its centre, and strong AM signals elsewhere in
+// view (a tower 300 kHz away) leak in there through second-order distortion:
+// on the centre you hear them, 200 kHz beside it you don't. The dongle only
+// retunes when the frequency leaves the usable part of the view, so tapping
+// and stepping just move the demodulator. FM broadcast stays centred.
+const RX_OFFSET = 200_000;
+const RX_KEEP = { min: 30_000, max: 400_000 };
+let rxCenter = null;
+
+function rxCenterFor(hz) {
+  if (settings.mode === 'WBFM') return hz;
+  if (rxCenter !== null) {
+    const d = Math.abs(hz - rxCenter);
+    if (d >= RX_KEEP.min && d <= RX_KEEP.max) return rxCenter;
+  }
+  return hz - RX_OFFSET;
+}
+
+/** Puts the dongle and demodulator on `hz` for listening; `rate` also resets the sample rate. */
+async function rxTune(hz, rate) {
+  const c = rxCenterFor(hz);
+  rxCenter = c === hz ? null : c;
+  scope.setCenter(c, SAMPLE_RATE);
+  scope.setMarker(hz - c);
+  demodulator?.setFrequencyOffset(hz - c);
+  if (!radio) return;
+  if (rate) await setRateAndFrequency(rate, c);
+  else if (radio.getFrequency() !== c) await radio.setFrequency(c);
 }
 
 /** Forget the decoder state (the radio may already have stopped). */
@@ -578,8 +612,7 @@ async function airStep() {
     air.talking = false;
     air.lastLoud = 0;
     settings.frequency = f.hz;
-    scope.setCenter(f.hz, SAMPLE_RATE);
-    await radio.setFrequency(f.hz);
+    await rxTune(f.hz);
   } finally {
     airScan.at = Date.now();
     airScan.busy = false;
@@ -614,7 +647,7 @@ async function airHop() {
     await new Promise((r) => setTimeout(r, 2500));
     adsb.stop();
     if (air.current && radio?.isPlaying()) {
-      await setRateAndFrequency(SAMPLE_RATE, air.current.hz);
+      await rxTune(air.current.hz, SAMPLE_RATE);
       demodulator.setVolume(settings.volume / 100);
     }
   } finally {
@@ -1000,7 +1033,6 @@ async function tune(hz) {
   settings.frequency = hz;
   $('freq').value = formatMHz(hz);
   saveSettings(settings);
-  scope.setCenter(hz, SAMPLE_RATE);
   fullInfo();
   renderPresets();
   if (hz !== rds.tunedTo) {
@@ -1011,10 +1043,10 @@ async function tune(hz) {
   if (marine.active && !marine.hopping) {
     // Tuning on the Radio tab ends the marifoon: back to the normal receiver.
     endMarine();
-    if (radio?.isPlaying()) await setRateAndFrequency(SAMPLE_RATE, hz);
+    if (radio?.isPlaying()) await rxTune(hz, SAMPLE_RATE);
     return;
   }
-  if (radio && !sweeping && !scanning && !job) await radio.setFrequency(hz);
+  if (!sweeping && !scanning && !job) await rxTune(hz);
 }
 
 // Receive filter width per mode. Channels on 27 MC are 10 kHz apart, on
@@ -1172,7 +1204,7 @@ async function startSweep(range) {
       await radio.setOptions({});
       await radio.setSampleRate(SAMPLE_RATE);
       await radio.setGain(settings.autoGain ? null : settings.gain);
-      await radio.setFrequency(settings.frequency);
+      await rxTune(settings.frequency);
       demodulator.setVolume(settings.volume / 100);
       setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
     }
@@ -1471,7 +1503,7 @@ async function stopScan() {
   if (!scanning) return;
   endScan();
   if (radio?.isPlaying()) {
-    await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
+    await rxTune(settings.frequency, SAMPLE_RATE);
     demodulator.setVolume(settings.volume / 100);
     setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   }
@@ -1752,7 +1784,7 @@ async function findStations() {
     if (radio.isPlaying()) {
       await radio.setOptions({});
       await radio.setGain(settings.autoGain ? null : settings.gain);
-      await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
+      await rxTune(settings.frequency, SAMPLE_RATE);
       rds.reset();
       rds.tunedTo = settings.frequency;
       demodulator.setVolume(settings.volume / 100);
@@ -1946,6 +1978,7 @@ function bindUi() {
   $('mode').addEventListener('change', () => {
     const scheme = $('mode').value;
     applyMode(scheme);
+    tune(settings.frequency); // FM broadcast is centred, the rest sits beside the centre
     $('stepSize').value = String(DEFAULT_STEP[scheme]);
     settings.step = DEFAULT_STEP[scheme];
     saveSettings(settings);
@@ -2040,7 +2073,7 @@ function restoreUi() {
   $('squelchOut').textContent = settings.squelch ? String(settings.squelch) : 'uit';
   $('ppm').value = String(settings.ppm);
   $('biasTee').checked = settings.biasTee;
-  scope.setCenter(settings.frequency, SAMPLE_RATE);
+  rxTune(settings.frequency);
   scope.setBandwidth(settings.mode === 'WBFM' ? 150_000 : bandwidthFor(settings.mode) ?? 10_000);
   renderBandwidth(settings.mode);
   renderPresets();
