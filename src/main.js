@@ -477,10 +477,15 @@ async function setRateAndFrequency(rate, hz) {
 // Narrowband listening sits beside the dongle's centre, never on it. The
 // RTL-SDR has a DC spike at its centre, and strong AM signals elsewhere in
 // view (a tower 300 kHz away) leak in there through second-order distortion:
-// on the centre you hear them, 200 kHz beside it you don't. The offset is
-// always the same, so the red line stays put on the scope and the spectrum
-// moves under it when you tune. FM broadcast stays centred.
-const RX_OFFSET = 200_000;
+// on the centre you hear them, 100 kHz beside it you don't. The scope shifts
+// the picture back, so the frequency you listen to is still in the middle;
+// the 100 kHz the dongle doesn't see stays empty at one edge.
+// FM broadcast stays centred.
+// 103 kHz, not a round number: then the dongle's centre (and the spike the
+// scope hides there) never lands on a channel of the 5, 6.25, 8.33, 10 or
+// 12.5 kHz rasters, where it could cover a real station.
+const RX_OFFSET = 103_000;
+let rxShiftBins = 0;
 
 function rxCenterFor(hz) {
   return settings.mode === 'WBFM' ? hz : hz - RX_OFFSET;
@@ -489,8 +494,8 @@ function rxCenterFor(hz) {
 /** Puts the dongle and demodulator on `hz` for listening; `rate` also resets the sample rate. */
 async function rxTune(hz, rate) {
   const c = rxCenterFor(hz);
-  scope.setCenter(c, SAMPLE_RATE);
-  scope.setMarker(hz - c);
+  scope.setCenter(hz, SAMPLE_RATE);
+  rxShiftBins = Math.round(((hz - c) / SAMPLE_RATE) * FFT_SIZE);
   demodulator?.setFrequencyOffset(hz - c);
   if (!radio) return;
   if (rate) await setRateAndFrequency(rate, c);
@@ -2101,14 +2106,18 @@ function frame() {
     drawScanLevels();
   } else if (!$('rxView').hidden && radio?.isPlaying() && spectrum && !sweeping && !scanning && !job) {
     spectrum.getSpectrum(specBuf);
-    // FFT output has DC at index 0; rotate so the tuned frequency is in the middle.
-    const half = FFT_SIZE / 2;
-    shifted.set(specBuf.subarray(half), 0);
-    shifted.set(specBuf.subarray(0, half), half);
-    // Hide the dongle's DC spike at the centre of the view: since narrowband
-    // listening sits beside it, it would look like a station next to yours.
-    const fill = (shifted[half - 7] + shifted[half + 7]) / 2;
-    for (let i = half - 6; i <= half + 6; i++) shifted[i] = fill;
+    // FFT output has DC (the dongle's centre) at index 0. Hide its spike: it
+    // would look like a station next to yours.
+    const n = FFT_SIZE;
+    const fill = (specBuf[4] + specBuf[n - 4]) / 2;
+    for (let i = -3; i <= 3; i++) specBuf[(i + n) % n] = fill;
+    // Rotate so the frequency you listen to is in the middle; bins the dongle
+    // doesn't see (beyond its edge) get the noise level.
+    const half = n / 2;
+    for (let j = 0; j < n; j++) {
+      const k = j - half + rxShiftBins; // bin relative to the dongle's centre
+      shifted[j] = k >= -half && k < half ? specBuf[(k + n) % n] : fill;
+    }
     scope.draw(shifted);
   }
   requestAnimationFrame(frame);
