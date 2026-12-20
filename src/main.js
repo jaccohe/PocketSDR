@@ -481,7 +481,10 @@ async function setRateAndFrequency(rate, hz) {
 // the picture back, so the frequency you listen to is still in the middle;
 // the 100 kHz the dongle doesn't see stays empty at one edge.
 // FM broadcast stays centred.
-const RX_OFFSET = 100_000;
+// 103 kHz, not a round number: then the dongle's centre (and the spike the
+// scope hides there) never lands on a channel of the 5, 6.25, 8.33, 10 or
+// 12.5 kHz rasters, where it could cover a real station.
+const RX_OFFSET = 103_000;
 let rxShiftBins = 0;
 
 function rxCenterFor(hz) {
@@ -2106,8 +2109,8 @@ function frame() {
     // FFT output has DC (the dongle's centre) at index 0. Hide its spike: it
     // would look like a station next to yours.
     const n = FFT_SIZE;
-    const fill = (specBuf[7] + specBuf[n - 7]) / 2;
-    for (let i = -6; i <= 6; i++) specBuf[(i + n) % n] = fill;
+    const fill = (specBuf[4] + specBuf[n - 4]) / 2;
+    for (let i = -3; i <= 3; i++) specBuf[(i + n) % n] = fill;
     // Rotate so the frequency you listen to is in the middle; bins the dongle
     // doesn't see (beyond its edge) get the noise level.
     const half = n / 2;
