@@ -1,0 +1,455 @@
+// 433 MHz devices: weather sensors, doorbells, remote controls, light
+// switches. They switch the carrier on and off (OOK). We measure the pulses
+// and gaps and try a few common protocols, after rtl_433's descriptions:
+//
+// - Nexus, Rubicson, Prologue and look-alikes (cheap thermometers sold by
+//   Action, Lidl, Pearl, Clas Ohlson, TFA): pulse position, 36 bits.
+// - EV1527 / PT2262: doorbells, PIR sensors, door contacts, cheap remotes.
+// - KlikAanKlikUit (new style): light switches and remotes.
+
+import { Channelizer } from './dsp.js';
+
+export const ISM_FREQ = 433_920_000;
+export const ISM_RATE = 1_024_000;
+// Tune beside 433.92 MHz so the dongle's DC spike stays away from the devices.
+export const ISM_CENTER = ISM_FREQ - 300_000;
+
+const END_GAP_US = 20_000;
+
+// ---------- Pulse detector ----------
+
+/**
+ * Turns envelope samples into packets of [pulse, gap] pairs in microseconds.
+ * A packet ends after a long silence.
+ */
+export class PulseDetector {
+  constructor(rate, onPacket) {
+    this.us = 1e6 / rate;
+    this.onPacket = onPacket;
+    this.minSamples = Math.max(1, Math.round(40 / this.us)); // shorter pulses are noise
+    this.floor = 0;
+    this.level = 0;
+    this.high = false;
+    this.t = 0; // sample counter
+    this.edge = 0; // when the current pulse started
+    this.gapFrom = 0; // when the last real pulse ended
+    this.pulses = [];
+    this.pulse = 0; // width of the last real pulse (samples), 0 = none yet
+    this.peak = 0;
+    this.avg = 0;
+  }
+
+  sample(a) {
+    this.avg += (a - this.avg) * 0.3;
+    a = this.avg;
+    const t = ++this.t;
+    if (this.floor === 0) this.floor = a || 1e-6;
+    if (!this.high) this.floor += (a - this.floor) * 0.002;
+    const thr = Math.max(this.floor * 5, this.floor + (this.level - this.floor) * 0.3);
+    if (!this.high) {
+      if (a > thr) {
+        this.high = true;
+        this.edge = t;
+        this.peak = a;
+      } else if (this.pulse && (t - this.gapFrom) * this.us > END_GAP_US) {
+        this.pulses.push([this.pulse * this.us, (t - this.gapFrom) * this.us]);
+        this.flush();
+      }
+      return;
+    }
+    if (a > this.peak) this.peak = a;
+    if (a >= thr * 0.7 && (t - this.edge) * this.us < 15000) return;
+    this.high = false;
+    const width = t - this.edge;
+    if (width < this.minSamples) return; // a glitch: the gap goes on
+    if (this.pulse) this.pulses.push([this.pulse * this.us, (this.edge - this.gapFrom) * this.us]);
+    this.pulse = width;
+    this.gapFrom = t;
+    this.level = this.level > this.floor * 5 ? this.level * 0.7 + this.peak * 0.3 : this.peak;
+    if (this.pulses.length > 2000) this.flush();
+  }
+
+  flush() {
+    const p = this.pulses;
+    this.pulses = [];
+    this.pulse = 0;
+    this.level = 0;
+    if (p.length >= 8) this.onPacket(p);
+  }
+}
+
+// ---------- Protocol decoders ----------
+
+function crc8(bytes, poly, init) {
+  let c = init;
+  for (const b of bytes) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = c & 0x80 ? ((c << 1) ^ poly) & 0xff : (c << 1) & 0xff;
+  }
+  return c;
+}
+
+function bitsToBytes(bits) {
+  const b = new Uint8Array(Math.ceil(bits.length / 8));
+  bits.forEach((v, i) => {
+    if (v) b[i >> 3] |= 0x80 >> (i & 7);
+  });
+  return b;
+}
+
+export function median(xs) {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)] ?? 0;
+}
+
+/**
+ * Rows of bits for pulse distance coding with a short gap of about `short`
+ * microseconds (0) and a long gap of twice that (1). Longer gaps end a row;
+ * anything else spoils the row.
+ */
+function ppmRows(packet, short) {
+  const rows = [];
+  let row = [];
+  let ok = true;
+  for (const [p, g] of packet) {
+    if (p > 1200) ok = false;
+    if (g > short * 0.65 && g < short * 1.45) row.push(0);
+    else if (g >= short * 1.45 && g < short * 2.6) row.push(1);
+    else if (g >= short * 3) {
+      if (ok && row.length) rows.push(row);
+      row = [];
+      ok = true;
+    } else ok = false;
+  }
+  if (ok && row.length) rows.push(row);
+  return rows;
+}
+
+/** Rows of `n` to `n + extra` bits repeated at least `times`, as bytes of their first `n` bits. */
+function repeatedRows(rows, n, times, extra = 1, valid = () => true) {
+  const counts = new Map();
+  for (const r of rows) {
+    if (r.length < n || r.length > n + extra) continue;
+    const key = r.slice(0, n).join('');
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts]
+    .filter(([, c]) => c >= times)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k]) => bitsToBytes([...k].map(Number)))
+    .filter(valid);
+}
+
+const temp12 = (v) => (v & 0x800 ? v - 0x1000 : v) / 10;
+const rev8 = (v) => {
+  let r = 0;
+  for (let k = 0; k < 8; k++, v >>= 1) r = (r << 1) | (v & 1);
+  return r;
+};
+
+function alectoChecksum(b) {
+  let sum = 0;
+  for (let i = 0; i < 4; i++) {
+    const t = rev8(b[i]);
+    sum += (t & 0xf) + (t >> 4);
+  }
+  sum = (b[1] & 0x7f) === 0x6c ? sum + 7 : 0xf - sum;
+  return rev8((sum & 0xf) << 4) === b[4] >> 4;
+}
+
+/** Thermometers with 2 ms / 4 ms gaps: Alecto V1 (WS1050 etc.) and Prologue. */
+function slowThermometer(packet) {
+  const rows = ppmRows(packet, 2000);
+  const out = [];
+  for (const b of repeatedRows(rows, 36, 2, 1, (x) => alectoChecksum(x) && (x[4] & 0xf) === 0 && x[0] !== 0)) {
+    const type = (b[1] & 0x60) >> 5;
+    const base = { kind: 'sensor', model: 'Alecto', id: rev8(b[0]), channel: (b[0] & 0xc) >> 2, battery: !(b[1] & 0x80) };
+    if (type === 3) {
+      if ((b[1] & 0x0f) === 0x0c) out.push({ ...base, rain: ((rev8(b[3]) << 8) | rev8(b[2])) * 0.25 });
+      continue; // wind: not decoded
+    }
+    const raw = (((rev8(b[1]) & 0xf0) | (rev8(b[2]) << 8)) << 16) >> 16;
+    const h = rev8(b[3]);
+    const humidity = (h >> 4) * 10 + (h & 15);
+    out.push({ ...base, temperature: (raw >> 4) / 10, humidity: humidity <= 100 ? humidity : null });
+  }
+  if (out.length) return out;
+  for (const b of repeatedRows(rows, 36, 3, 1, (x) => x[0] >> 4 === 9 || x[0] >> 4 === 5)) {
+    const hum = ((b[3] & 0x0f) << 4) | (b[4] >> 4);
+    out.push({
+      kind: 'sensor', model: 'Prologue', id: ((b[0] & 0x0f) << 4) | (b[1] >> 4), channel: (b[1] & 3) + 1,
+      battery: !!(b[1] & 0x08), temperature: temp12((b[2] << 4) | (b[3] >> 4)), humidity: hum !== 0xcc && hum <= 100 ? hum : null,
+    });
+  }
+  return out;
+}
+
+/** Thermometers with 1 ms / 2 ms gaps: Nexus, Rubicson and their many look-alikes. */
+function thermometer(packet) {
+  const rows = ppmRows(packet, 1000);
+  const out = [];
+  for (const b of repeatedRows(rows, 36, 3, 2, (x) => (x[3] & 0xf0) === 0xf0)) {
+    const id = b[0];
+    const channel = ((b[1] & 0x30) >> 4) + 1;
+    const temperature = temp12(((b[1] & 0x0f) << 8) | b[2]);
+    const battery = !!(b[1] & 0x80);
+    // Rubicson: same layout, but the last byte is a CRC.
+    const crcIn = [b[0], b[1], b[2], b[3] & 0xf0, ((b[3] & 0x0f) << 4) | (b[4] >> 4)];
+    if (crc8(crcIn, 0x31, 0x6c) === 0) {
+      out.push({ kind: 'sensor', model: 'Rubicson', id, channel, battery, temperature, humidity: null });
+      continue;
+    }
+    if ((b[1] & 0x30) === 0x30 || (b[0] === 0 && b[2] === 0)) continue;
+    if (temperature < -40 || temperature > 70) continue;
+    const hum = ((b[3] & 0x0f) << 4) | (b[4] >> 4);
+    out.push({ kind: 'sensor', model: 'Nexus', id, channel, battery, temperature, humidity: hum > 0 && hum <= 100 ? hum : null });
+  }
+  return out.length ? out : slowThermometer(packet);
+}
+
+/** EV1527 / PT2262: short pulse + long gap = 0, long pulse + short gap = 1. */
+function ev1527(packet) {
+  const rows = [];
+  let row = [];
+  const ps = packet.map((p) => p[0]);
+  const t = Math.min(...ps);
+  if (t < 150 || t > 800) return null;
+  for (const [p, g] of packet) {
+    if (g > t * 6) {
+      // Sync gap: the short pulse before it is the sync bit.
+      if (row.length === 24) rows.push(row.join(''));
+      row = [];
+      continue;
+    }
+    const long = p > t * 2;
+    const longGap = g > t * 2;
+    if (long === longGap) {
+      row = [];
+      continue;
+    }
+    row.push(long ? 1 : 0);
+  }
+  const counts = new Map();
+  for (const r of rows) counts.set(r, (counts.get(r) ?? 0) + 1);
+  for (const [r, c] of counts) {
+    if (c < 2) continue;
+    const code = parseInt(r, 2);
+    if (code === 0 || code === 0xffffff) return null;
+    return { kind: 'button', model: 'EV1527/PT2262', id: code >> 4, code: code.toString(16).toUpperCase().padStart(6, '0'), button: code & 15 };
+  }
+  return null;
+}
+
+/** KlikAanKlikUit (automatic code): every bit is two pulses; the gaps say 0 or 1. */
+function kaku(packet) {
+  const ps = packet.map((p) => p[0]);
+  const t = median(ps);
+  if (t < 150 || t > 500) return null;
+  const out = [];
+  let i = 0;
+  while (i < packet.length) {
+    // Start: a pulse followed by a ~10T gap.
+    const g = packet[i][1];
+    i++;
+    if (g < t * 7 || g > t * 14) continue;
+    const gaps = [];
+    while (i < packet.length && packet[i][1] < t * 7) gaps.push(packet[i++][1]);
+    if (i < packet.length) gaps.push(packet[i][1]); // the stop gap (ignored below)
+    if (gaps.length < 64) continue;
+    const bits = [];
+    for (let k = 0; k + 1 < 64; k += 2) {
+      const a = gaps[k] > t * 2.5;
+      const b = gaps[k + 1] > t * 2.5;
+      if (a === b) {
+        // Both short: dim level instead of on/off; treat as on.
+        if (!a && k === 54) {
+          bits.push(1);
+          continue;
+        }
+        bits.length = 0;
+        break;
+      }
+      bits.push(a ? 1 : 0);
+    }
+    if (bits.length !== 32) continue;
+    let id = 0;
+    for (let k = 0; k < 26; k++) id = id * 2 + bits[k];
+    const unit = (bits[28] << 3) | (bits[29] << 2) | (bits[30] << 1) | bits[31];
+    out.push({ kind: 'button', model: 'KlikAanKlikUit', id, group: !!bits[26], on: !!bits[27], button: unit, code: `${id}/${unit}` });
+  }
+  if (out.length < 2) return out.length ? out[0] : null;
+  return out[0];
+}
+
+/** Tries every decoder on a packet of [pulse, gap] pairs (microseconds). */
+export function decodePacket(packet) {
+  const t = thermometer(packet);
+  if (t.length) return t;
+  const b = kaku(packet) ?? ev1527(packet);
+  return b ? [b] : [];
+}
+
+// ---------- Receiver ----------
+
+export class IsmReceiver {
+  constructor() {
+    this.active = false;
+    this.rate = 0;
+    this.offset = ISM_FREQ - ISM_CENTER;
+    this.decim = 4;
+    this.devices = new Map(); // key -> device
+    this.onDevice = null; // (device, isNew) => void
+    this.onUnknown = null; // (packet) => void
+    this.stats = { packets: 0, decoded: 0 };
+    this.chan = null;
+  }
+
+  setSampleRate(rate) {
+    this.rate = rate;
+    this.chan = null;
+  }
+
+  start() {
+    this.active = true;
+    this.chan = null;
+  }
+
+  stop() {
+    this.active = false;
+  }
+
+  /** For recordings: no frequency shift or decimation. */
+  configure(offset, decim) {
+    this.offset = offset;
+    this.decim = decim;
+    this.chan = null;
+  }
+
+  setup() {
+    if (this.decim > 1) {
+      this.chan = new Channelizer(this.rate, this.offset, this.decim, 110_000, 15);
+      this.det = new PulseDetector(this.chan.outRate, (p) => this.packet(p));
+    } else {
+      this.chan = 'direct';
+      this.det = new PulseDetector(this.rate, (p) => this.packet(p));
+    }
+    this.out = (i, q) => this.det.sample(Math.sqrt(i * i + q * q));
+  }
+
+  receiveSamples(block) {
+    if (!this.active) return;
+    if (this.decim > 1 && Math.abs(this.rate - ISM_RATE) > 1000) return;
+    if (!this.chan) this.setup();
+    if (this.chan === 'direct') {
+      // Recordings: remove the dongle's DC offset first.
+      const { I, Q } = block;
+      this.di ??= 0;
+      this.dq ??= 0;
+      for (let n = 0; n < I.length; n++) {
+        this.di += (I[n] - this.di) * 0.0005;
+        this.dq += (Q[n] - this.dq) * 0.0005;
+        this.out(I[n] - this.di, Q[n] - this.dq);
+      }
+    } else this.chan.process(block.I, block.Q, this.out);
+  }
+
+  packet(p) {
+    this.stats.packets++;
+    const found = decodePacket(p);
+    if (!found.length) this.onUnknown?.(p);
+    for (const d of found) this.device(d);
+  }
+
+  device(d) {
+    this.stats.decoded++;
+    const now = Date.now();
+    const key = d.kind === 'sensor' ? `${d.model}:${d.id}:${d.channel}` : `${d.model}:${d.code}`;
+    let dev = this.devices.get(key);
+    const isNew = !dev;
+    // A button press repeats for a while; count it once per second.
+    if (dev && d.kind === 'button' && now - dev.seen < 1000) {
+      dev.seen = now;
+      return;
+    }
+    dev = { ...dev, ...d, key, seen: now, count: (dev?.count ?? 0) + 1, first: dev?.first ?? now };
+    this.devices.set(key, dev);
+    this.onDevice?.(dev, isNew);
+  }
+}
+
+// ---------- Encoders, for the demo ----------
+
+function nexusPacket(id, channel, temp, hum) {
+  const t = Math.round(temp * 10) & 0xfff;
+  const bits = [];
+  const put = (v, n) => {
+    for (let i = n - 1; i >= 0; i--) bits.push((v >> i) & 1);
+  };
+  put(id, 8);
+  put(1, 1);
+  put(0, 1);
+  put(channel - 1, 2);
+  put(t, 12);
+  put(15, 4);
+  put(hum, 8);
+  const out = [];
+  for (let r = 0; r < 12; r++) {
+    for (const b of bits) out.push([500, b ? 2000 : 1000]);
+    out.push([500, 4000]);
+  }
+  out[out.length - 1][1] = 30000;
+  return out;
+}
+
+function ev1527Packet(code) {
+  const T = 350;
+  const out = [];
+  for (let r = 0; r < 8; r++) {
+    for (let i = 23; i >= 0; i--) out.push((code >> i) & 1 ? [3 * T, T] : [T, 3 * T]);
+    out.push([T, 31 * T]);
+  }
+  out[out.length - 1][1] = 30000;
+  return out;
+}
+
+/**
+ * Demo: a thermometer outside, one in the shed and a doorbell, sending
+ * now and then. Signal generator for @jtarrio/signals.
+ */
+export function ismDemo(amplitude = 0.2) {
+  const events = [];
+  let nextSensor = 0;
+  let k = 0;
+  const gen = (first, rate, center, I, Q) => {
+    I.fill(0);
+    Q.fill(0);
+    const hz = ISM_FREQ + 30_000;
+    const off = hz - center;
+    if (Math.abs(off) > rate / 2) return;
+    const last = first + I.length;
+    while (nextSensor < last) {
+      const t = nextSensor / rate;
+      let p;
+      if (k % 5 === 4) p = ev1527Packet(0x5a3c18);
+      else if (k % 2) p = nexusPacket(83, 2, 7.5 + Math.sin(t / 60) * 2, 82);
+      else p = nexusPacket(181, 1, 19.4 + Math.sin(t / 90), 54);
+      let s = nextSensor;
+      const us = rate / 1e6;
+      for (const [pw, gw] of p) {
+        events.push([Math.round(s), Math.round(s + pw * us)]);
+        s += (pw + gw) * us;
+      }
+      nextSensor += Math.round(rate * (3 + (k % 3)));
+      k++;
+    }
+    for (const [a, b] of events) {
+      for (let t = Math.max(a, first); t < Math.min(b, last); t++) {
+        const ph = (2 * Math.PI * off * t) / rate;
+        I[t - first] += amplitude * Math.cos(ph);
+        Q[t - first] += amplitude * Math.sin(ph);
+      }
+    }
+    while (events.length && events[0][1] < first) events.shift();
+  };
+  return Object.assign(gen, { hz: ISM_FREQ, width: 400_000 });
+}

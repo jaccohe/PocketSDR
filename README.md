@@ -53,6 +53,19 @@ WebUSB vereist HTTPS, dus testen op de telefoon gaat het makkelijkst via de GitH
 
 Bij elke push naar `main` bouwt de workflow in `.github/workflows/pages.yml` de app en zet hem op GitHub Pages (zodra Pages aanstaat: Settings → Pages → Source: GitHub Actions).
 
+### Data: RDS, vliegtuigen, schepen, P2000 en 433 MHz
+
+De app heeft onderin vijf tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart** en **Meldingen**. Een RTL-SDR luistert maar naar één frequentie tegelijk, dus er draait steeds één ding. Bovenin staat wat de dongle nu doet; tik erop om naar dat tabblad te gaan. Starten op een ander tabblad schakelt over.
+
+- **RDS** (Radio): bij FM-radio de zendernaam, de radiotekst (vaak het nummer dat speelt), het genre en verkeersinfo.
+- **Opnemen** (Radio en Scanner): ⏺ neemt op wat je hoort. In de scanner kun je elk gesprek automatisch laten opnemen, met kanaal en tijd. Opnames staan in IndexedDB op het toestel en zijn als WAV te bewaren of te delen.
+- **Vliegtuigen** (Kaart, 1090 MHz ADS-B): positie, hoogte, snelheid, koers en vluchtnummer, op een OpenStreetMap-kaart.
+- **Schepen** (Kaart, 162 MHz AIS, beide kanalen tegelijk): naam, type, positie, koers, snelheid en bestemming.
+- **P2000** (Meldingen, 169,650 MHz FLEX): meldingen van brandweer, ambulance en politie als tekst, met capcodes, kleur per dienst en een zoekfilter.
+- **433 MHz** (Meldingen): thermometers van het type Nexus, Rubicson, Prologue en Alecto, knoppen/deurbellen/sensoren met EV1527 of PT2262, en KlikAanKlikUit.
+
+De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism` (de laatste twee ook met een bestand als argument). De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
+
 ### Structuur
 
 ```
@@ -61,6 +74,13 @@ src/main.js           radio-pijplijn (RTL-SDR -> demodulator + spectrum) en bedi
 src/scope.js          spectrum en waterval
 src/storage.js        instellingen en zenders in localStorage
 src/digital/          DMR- en dPMR-decoder (4FSK, foutcorrectie, AMBE+2 via mbelib)
+src/rds.js            RDS-decoder (via de WBFM-demodulator)
+src/adsb.js           ADS-B / Mode S
+src/ais.js            AIS (GMSK, HDLC)
+src/flex.js           P2000 (FLEX, BCH)
+src/ism.js            433 MHz-apparaten (pulsen meten + protocollen)
+src/recorder.js       opnemen en opnames bewaren
+src/ui/               kaart, meldingen en opnamelijst
 wasm/mbelib/          broncode van mbelib + lijm voor de WebAssembly-build
 scripts/              build-mbelib.sh, zelftest (npm run test:digital), testen op opnames
 public/               manifest, service worker, iconen
@@ -68,7 +88,6 @@ public/               manifest, service worker, iconen
 
 ## Volgende stappen
 
-- RDS (zendernaam en radiotekst) bij FM
-- Scannen naar zenders
-- Digitale decoders: ADS-B (vliegtuigen), APRS, POCSAG
+- APRS en POCSAG
+- Meer 433/868 MHz-apparaten (Oregon Scientific, Fine Offset)
 - Eventueel een native Android-versie voor ontvangen op de achtergrond
