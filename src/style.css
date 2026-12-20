@@ -365,3 +365,15 @@ footer { padding: 1rem; }
 .filters .check input { width: auto; margin: 0; }
 .msg-head .chip-btn { padding: .1rem .5rem; font-size: .8rem; }
 .air-field { width: 100%; margin: .5rem 0 0; padding: .5rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); color: inherit; font-size: 1rem; }
+.map-option { display: block; margin: 0 1rem .25rem; font-size: .85rem; color: var(--muted); }
+.acars-box summary { cursor: pointer; list-style: none; }
+.acars-box summary::-webkit-details-marker { display: none; }
+.acars-box summary h2::after { content: ' ▸'; color: var(--muted); }
+.acars-box[open] summary h2::after { content: ' ▾'; }
+.acars-box .filters { padding: 0; margin-top: .5rem; }
+.acars-box .msg-list { margin-left: 0; margin-right: 0; }
+.map-option input { margin-right: .4rem; }
+.target-info .msg-list { margin: .5rem 0 0; }
+.target-list .acars-badge { color: var(--accent); margin-left: .3rem; font-size: .75rem; }
+#acarsCount { color: var(--muted); font-weight: normal; font-size: .85rem; }
+.target-info h4 { margin: .6rem 0 0; font-size: .9rem; }

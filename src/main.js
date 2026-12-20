@@ -29,6 +29,7 @@ import { bindMapTab } from './ui/map-tab.js';
 import { bindAlertsTab } from './ui/alerts-tab.js';
 import { bindDab } from './ui/dab.js';
 import { bindAir } from './ui/air.js';
+import { bindAcars } from './ui/acars-panel.js';
 import { DabReceiver } from './dab/receiver.js';
 import { dabWaterfallDemo } from './dab/demo.js';
 import { DAB_RATE } from './dab/tables.js';
@@ -73,7 +74,6 @@ const JOBS = {
   aprs: { rx: aprs, rate: APRS_RATE, center: APRS_CENTER, label: 'APRS · 144,800 MHz', tab: 'map' },
   p2000: { rx: p2000, rate: P2000_RATE, center: P2000_CENTER, label: 'P2000 · 169,65 MHz', tab: 'alerts' },
   sonde: { rx: sonde, rate: SONDE_RATE, center: SONDE_HOPS[0], label: 'Radiosondes · 400–406 MHz', tab: 'map' },
-  acars: { rx: acars, rate: ACARS_RATE, center: ACARS_CENTER, label: 'ACARS · 131,5–131,8 MHz', tab: 'alerts' },
   pocsag: { rx: pocsag, rate: POCSAG_RATE, center: pocsagCenter(POCSAG_FREQS), label: 'POCSAG-pagers', tab: 'alerts' },
   ism: { rx: ism, rate: ISM_RATE, center: ISM_CENTER, label: '433 MHz-apparaten', tab: 'alerts' },
 };
@@ -463,6 +463,7 @@ function endJob() {
   if (!job) return;
   if (JOBS[job].buffersPerSecond) radio?.setOptions({});
   JOBS[job].rx.stop();
+  if (job === 'adsb') endPlaneHop();
   job = null;
   onJobChange();
 }
@@ -574,6 +575,61 @@ setInterval(() => {
   sonde.setCenter(hz);
   startJob('sonde', hz);
 }, 1000);
+
+// Aircraft with ACARS: one dongle can't hear 1090 and 131 MHz at once, so it
+// takes turns. ACARS stays on a little longer while messages come in (a long
+// message comes as several blocks in a row).
+const ADSB_SLOT = 20_000;
+const ACARS_SLOT = 12_000;
+const ACARS_MAX = 30_000;
+const planeHop = { acars: false, at: 0, busy: false };
+const ADSB_LABEL = JOBS.adsb.label;
+
+function endPlaneHop() {
+  acars.stop();
+  planeHop.acars = false;
+  planeHop.at = 0;
+  JOBS.adsb.label = ADSB_LABEL;
+}
+
+async function planeSwitch(toAcars) {
+  planeHop.busy = true;
+  try {
+    if (toAcars) {
+      adsb.stop();
+      acars.start();
+      await setRateAndFrequency(ACARS_RATE, ACARS_CENTER);
+    } else {
+      acars.stop();
+      adsb.start();
+      await setRateAndFrequency(ADSB_RATE, ADSB_FREQ);
+    }
+    // Stopped or switched to something else while retuning.
+    if (job !== 'adsb') {
+      acars.stop();
+      return;
+    }
+    planeHop.acars = toAcars;
+    planeHop.at = Date.now();
+    setJobLabel('adsb', toAcars ? 'Vliegtuigen · ACARS 131,7 MHz' : ADSB_LABEL);
+  } finally {
+    planeHop.busy = false;
+  }
+}
+
+setInterval(() => {
+  if (job !== 'adsb' || !radio?.isPlaying() || planeHop.busy || restarting) return;
+  const now = Date.now();
+  if (planeHop.at === 0) planeHop.at = now;
+  const on = settings.planesAcars !== false;
+  if (!planeHop.acars) {
+    if (on && now - planeHop.at >= ADSB_SLOT) planeSwitch(true);
+    return;
+  }
+  const t = now - planeHop.at;
+  const talking = now - acars.lastMessage < 4000;
+  if (!on || t >= ACARS_MAX || (t >= ACARS_SLOT && !talking)) planeSwitch(false);
+}, 500);
 
 function setJobLabel(id, label) {
   if (JOBS[id].label === label) return;
@@ -1739,6 +1795,7 @@ bindMapTab(app);
 bindAlertsTab(app);
 bindDab(app);
 bindAir(app);
+bindAcars(app);
 restoreUi();
 if (settings.tab && VIEW_IDS[settings.tab]) showTab(settings.tab);
 updateNow();

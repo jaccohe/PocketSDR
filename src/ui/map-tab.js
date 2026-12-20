@@ -236,6 +236,13 @@ export function bindMapTab(app) {
       it.ic.style.color = t.color;
       it.ic.textContent = t.emoji ?? (kind === 'planes' ? '✈' : '▲');
       it.strong.textContent = t.title;
+      const nAcars = kind === 'planes' ? app.acarsFor?.(t.src.callsign).length ?? 0 : 0;
+      if (nAcars) {
+        const badge = document.createElement('span');
+        badge.className = 'acars-badge';
+        badge.textContent = `✉ ${nAcars}`;
+        it.strong.append(badge);
+      }
       it.sub.textContent = summary(t.src);
       const hasPos = t.lat !== null && t.lat !== undefined;
       const dist = home && hasPos ? `${nf(km(home, t))} km` : hasPos ? '' : 'geen positie';
@@ -328,6 +335,16 @@ export function bindMapTab(app) {
     if (home && t.lat !== null && t.lat !== undefined) rows.push(['Afstand', `${nf(km(home, t), 1)} km`]);
     rows.push(['Gehoord', `${ago(v.seen)} geleden · ${v.messages ?? v.packets ?? v.frames} berichten`]);
     el.innerHTML = `<h3>${escapeHtml(title)}<small>${escapeHtml(small)}</small></h3><dl>${rows.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`;
+    // ACARS messages from this aircraft (matched on the flight number).
+    const acarsMsgs = kind === 'planes' ? app.acarsFor?.(v.callsign) ?? [] : [];
+    if (acarsMsgs.length) {
+      const h = document.createElement('h4');
+      h.textContent = `✉ ACARS (${acarsMsgs.length})`;
+      const ul = document.createElement('ul');
+      ul.className = 'msg-list';
+      for (const m of acarsMsgs.slice(0, 5)) ul.append(app.acarsItem(m));
+      el.append(h, ul);
+    }
   }
 
   function select(key, pan = false) {
@@ -355,6 +372,8 @@ export function bindMapTab(app) {
     $('mapHintShips').hidden = k !== 'ships';
     $('mapHintAprs').hidden = k !== 'aprs';
     $('airBox').hidden = k !== 'planes';
+    $('acarsBox').hidden = k !== 'planes';
+    $('planesAcarsRow').hidden = k !== 'planes';
     selected = null;
     items.clear();
     $('mapList').replaceChildren();
@@ -377,7 +396,6 @@ export function bindMapTab(app) {
   app.showAircraft = (callsign) => {
     const a = [...app.adsb.aircraft.values()].find((x) => x.callsign === callsign);
     if (!a) return false;
-    app.showTab('map');
     if (kind !== 'planes') setKind('planes');
     select(`a${a.icao}`, true);
     return true;
@@ -428,6 +446,7 @@ export function bindMapTab(app) {
     if (visible) render();
   });
   app.adsb.onUpdate = () => visible && kind === 'planes' && render();
+  app.onAcarsMessage = () => visible && kind === 'planes' && render();
   app.ais.onUpdate = () => visible && kind === 'ships' && render();
   app.aprs.onUpdate = () => visible && kind === 'aprs' && render();
   let sondeDrawn = 0;
