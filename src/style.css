@@ -278,3 +278,20 @@ footer { padding: 1rem; }
 
 .target-info a { color: var(--accent); }
 .rec-row > button, .rec-row > a { flex-shrink: 0; }
+
+/* ---------- Station search ---------- */
+.found { margin: .25rem 0 .75rem; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--panel); }
+.found-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.found-head .hint { margin: 0; }
+#foundProgress { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.found-list { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; gap: .3rem; }
+.found-list button {
+  width: 100%; display: grid; grid-template-columns: 4.6rem 1fr auto; align-items: center; gap: .5rem; text-align: left;
+  padding: .5rem .6rem; border-radius: .45rem; border: 1px solid var(--line); background: var(--bg);
+}
+.found-list button.current { border-color: var(--accent); }
+.found-list .f { font-variant-numeric: tabular-nums; font-weight: 700; }
+.found-list .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.found-list .n small { color: var(--muted); display: block; font-size: .72rem; }
+.found-list .bars { color: var(--ok); letter-spacing: -.1em; font-size: .8rem; }
+.found-list .saved { color: var(--muted); font-size: .7rem; }

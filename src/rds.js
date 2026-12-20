@@ -68,6 +68,7 @@ export class RdsDecoder {
     this.state = emptyState();
     this.psBuf = Array(8).fill(' ');
     this.psSeen = 0;
+    this.psComplete = 0;
     this.rtBuf = Array(64).fill(' ');
     this.rtSeen = 0;
     this.rtAb = -1;
@@ -296,6 +297,7 @@ export class RdsDecoder {
         this.psSeen |= 1 << seg;
         if (this.psSeen === 15) {
           this.set('ps', this.psBuf.join(''));
+          this.psComplete = (this.psComplete ?? 0) + 1;
           this.psSeen = 0;
         } else if (!st.ps) {
           this.set('ps', this.psBuf.join(''));
