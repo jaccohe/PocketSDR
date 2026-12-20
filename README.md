@@ -15,7 +15,7 @@ Geen hardware bij de hand? Tik op **Demo**: dan draait de app op gesimuleerde ze
 ### Functies
 
 - Breedband FM met stereo-detectie, smalband FM, AM, USB/LSB en CW
-- Spectrum en waterval (1,024 MHz breed), tik om af te stemmen
+- Spectrum en waterval (1,024 MHz breed), tik om af te stemmen. Knijp om in te zoomen, sleep om te schuiven, dubbeltik voor alles; ⛶ zet de waterval op volledig scherm (liggend)
 - Automatische of handmatige versterking, squelch, ppm-correctie, bias-tee
 - Bewaarde zenders en instellingen (lokaal op het toestel)
 - Scherm blijft aan tijdens ontvangst (Android pauzeert web-apps op de achtergrond)
@@ -61,6 +61,8 @@ De app heeft onderin vijf tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart*
 - **Opnemen** (Radio en Scanner): ⏺ neemt op wat je hoort. In de scanner kun je elk gesprek automatisch laten opnemen, met kanaal en tijd. Opnames staan in IndexedDB op het toestel en zijn als WAV te bewaren of te delen.
 - **Vliegtuigen** (Kaart, 1090 MHz ADS-B): positie, hoogte, snelheid, koers en vluchtnummer, op een OpenStreetMap-kaart.
 - **Schepen** (Kaart, 162 MHz AIS, beide kanalen tegelijk): naam, type, positie, koers, snelheid en bestemming.
+- **Luchtvaartradio** (Kaart → Vliegtuigen, AM 118–137 MHz): de frequenties van Schiphol (toren, grond, approach, ATIS) en Amsterdam Info, of een eigen frequentie. In stiltes springt de dongle even naar 1090 MHz om de vliegtuigen op de kaart bij te werken (uit te zetten).
+- **APRS** (Kaart → 📡 APRS, 144,800 MHz, AFSK 1200): radioamateurs met hun symbool (auto, fiets, huis, weerstation, digipeater), tekst, snelheid en spoor. Ondersteunt gewone, gecomprimeerde en Mic-E-posities, objecten en status. Test: `npm run test:aprs`.
 - **P2000** (Meldingen, 169,650 MHz FLEX): meldingen van brandweer, ambulance en politie als tekst, met capcodes, kleur per dienst en een zoekfilter.
 - **433 MHz** (Meldingen): thermometers van het type Nexus, Rubicson, Prologue en Alecto, knoppen/deurbellen/sensoren met EV1527 of PT2262, en KlikAanKlikUit.
 
@@ -68,7 +70,7 @@ De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/mo
 
 ### DAB+ (digitale radio)
 
-Op het tabblad Radio schakel je bovenin tussen **FM / AM** en **DAB+**. "Zoek DAB+ zenders" loopt alle kanalen van band III (5A t/m 13F) af, in ongeveer een minuut, en bewaart de gevonden ensembles en zenders. Tik op een zender om te luisteren; je ziet naam, ensemble, kanaal, genre, bitrate en hoe goed de ontvangst is.
+Op het tabblad Radio schakel je bovenin tussen **FM / AM** en **DAB+**. "Zoek DAB+ zenders" loopt alle kanalen van band III (5A t/m 13F) af, in ongeveer een minuut, en bewaart de gevonden ensembles en zenders. Tik op een zender om te luisteren; je ziet naam, ensemble, kanaal, genre, bitrate en hoe goed de ontvangst is, plus wat er nu speelt (dynamic label) en de plaatjes die de zender meestuurt (MOT slideshow, vaak de albumhoes). Die staan ook op het vergrendelscherm. De PAD-decoder (`src/dab/pad.js`) heeft een eigen test: `npm run test:pad`.
 
 De hele ontvanger draait in de browser, in een web worker (`src/dab/`): OFDM (mode I, 2,048 MS/s, synchronisatie op het nulsymbool, frequentiecorrectie via het cyclisch prefix en het fasereferentiesymbool), DQPSK, frequentie- en tijd-deinterleaving, Viterbi, energy dispersal, de FIC (FIG 0/0, 0/1, 0/2, 0/17, 1/0, 1/1) en de DAB+-superframes (fire code, Reed-Solomon, AU-CRC's). Het HE-AAC-geluid (960-sample frames) speelt Chrome af via WebCodecs. Alleen DAB+ wordt afgespeeld; oude DAB-zenders (MP2) niet.
 
@@ -87,11 +89,12 @@ src/digital/          DMR- en dPMR-decoder (4FSK, foutcorrectie, AMBE+2 via mbel
 src/rds.js            RDS-decoder (via de WBFM-demodulator)
 src/adsb.js           ADS-B / Mode S
 src/ais.js            AIS (GMSK, HDLC)
+src/aprs.js           APRS (AFSK 1200, AX.25, posities en Mic-E)
 src/flex.js           P2000 (FLEX, BCH)
 src/ism.js            433 MHz-apparaten (pulsen meten + protocollen)
 src/recorder.js       opnemen en opnames bewaren
 src/dab/              DAB+-ontvanger (OFDM, FIC, Viterbi, Reed-Solomon, superframes), worker, speler en demozender
-src/ui/               DAB+, kaart, meldingen en opnamelijst
+src/ui/               DAB+, kaart, luchtvaartradio, meldingen en opnamelijst
 wasm/mbelib/          broncode van mbelib + lijm voor de WebAssembly-build
 scripts/              build-mbelib.sh, zelftest (npm run test:digital), testen op opnames
 public/               manifest, service worker, iconen
@@ -99,8 +102,7 @@ public/               manifest, service worker, iconen
 
 ## Volgende stappen
 
-- DAB+: lopende tekst (DLS, "nu speelt") en slideshow-plaatjes
-
-- APRS en POCSAG
+- DAB+: oude DAB-zenders (MP2)
+- POCSAG
 - Meer 433/868 MHz-apparaten (Oregon Scientific, Fine Offset)
 - Eventueel een native Android-versie voor ontvangen op de achtergrond

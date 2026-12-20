@@ -15,6 +15,9 @@ export class DabReceiver {
     this.snapshot = { eid: null, label: '', services: [] };
     this.status = { synced: false };
     this.sid = null;
+    this.dls = ''; // "now playing" text of the selected service
+    this.slide = null; // object URL of its latest slideshow image
+    this.onPad = null; // () => void
   }
 
   ensureWorker() {
@@ -28,6 +31,13 @@ export class DabReceiver {
       } else if (m.type === 'status') {
         this.status = m.status;
         this.onStatus?.(m.status);
+      } else if (m.type === 'dls') {
+        this.dls = m.text;
+        this.onPad?.();
+      } else if (m.type === 'slide') {
+        if (this.slide) URL.revokeObjectURL(this.slide);
+        this.slide = m.slide ? URL.createObjectURL(new Blob([m.slide.bytes], { type: m.slide.mime })) : null;
+        this.onPad?.();
       } else if (m.type === 'au') {
         if (this.active && this.sid !== null) this.player.push(m.au, m.cfg);
       }

@@ -2,6 +2,11 @@
 // offsets, then demodulate and check the service list and the audio frames.
 import { DabModulator, buildSuperframe } from '../src/dab/modulator.js';
 import { DabDecoder } from '../src/dab/decoder.js';
+import { PadEncoder } from '../src/dab/pad.js';
+
+const DLS = 'Nu: The Pockets – Radiogolven';
+const pad = new PadEncoder();
+pad.setText(DLS);
 
 const SNR_DB = Number(process.env.SNR ?? 12);
 const FREQ = Number(process.env.FREQ ?? 3260); // Hz offset
@@ -19,10 +24,11 @@ function makeService(sid, label, subch, start, size, level, bitrate) {
         const aus = [];
         for (let i = 0; i < 6; i++) {
           const n = Math.floor(bitrate * 1.2) + ((seq * 37) % 20);
-          const au = new Uint8Array(n).map((_, k) => (seq * 13 + k * 7) & 0xff);
+          let au = new Uint8Array(n).map((_, k) => (seq * 13 + k * 7) & 0xff);
           au[0] = sid & 0xff;
           au[1] = seq & 0xff;
           seq++;
+          if (sid === 0x8201) au = pad.wrap(au); // "now playing" text in the PAD
           aus.push(au);
           if (sid === 0x8201) sent.push(au);
         }
@@ -49,7 +55,9 @@ const dec = new DabDecoder({
   onEnsemble: (s) => { snap = s; },
   onAu: (au) => got.push(au),
   onStatus: (s) => { status = s; },
+  onDls: (t) => { if (t) dls = t; },
 });
+let dls = '';
 
 let noiseAmp = 0;
 let phase = 0;
@@ -120,6 +128,7 @@ console.log('ensemble', snap?.label, snap?.services.map((s) => `${s.label} (${s.
 // The last AU of a super frame carries the padding, so compare the start.
 const ok = got.length > 0 && got.every((au) => sent.some((s) => s.length <= au.length && s.every((v, i) => v === au[i]) && au.subarray(s.length).every((v) => v === 0)));
 console.log('AUs received', got.length, ok ? 'all match' : 'MISMATCH');
-const pass = snap?.label === 'PocketSDR Mux' && snap.services.length === 2 && got.length >= 6 * 3 && ok;
+console.log('dynamic label', JSON.stringify(dls));
+const pass = snap?.label === 'PocketSDR Mux' && snap.services.length === 2 && got.length >= 6 * 3 && ok && dls === DLS;
 console.log(pass ? 'DAB OK' : 'DAB FAILED');
 process.exit(pass ? 0 : 1);

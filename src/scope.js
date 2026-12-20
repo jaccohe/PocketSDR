@@ -38,15 +38,93 @@ export class Scope {
     this.smoothed = null;
     this.floor = null;
     this.onTap = null;
+    // Visible part of the spectrum, as fractions of the full width (pinch to zoom).
+    this.lo = 0;
+    this.hi = 1;
     this.resize();
     window.addEventListener('resize', () => this.resize());
-    for (const c of [specCanvas, fallCanvas]) {
-      c.addEventListener('click', (e) => {
-        const r = c.getBoundingClientRect();
-        const x = (e.clientX - r.left) / r.width;
-        this.onTap?.(this.center + (x - 0.5) * this.rate);
-      });
+    for (const c of [specCanvas, fallCanvas]) this.bindGestures(c);
+  }
+
+  /** Tap tunes; two fingers zoom; one finger pans when zoomed; double tap resets. */
+  bindGestures(c) {
+    const pts = new Map();
+    let start = null; // { lo, hi, dist, mid, x }
+    let moved = false;
+    let lastTap = 0;
+    const frac = (clientX) => {
+      const r = c.getBoundingClientRect();
+      return (clientX - r.left) / r.width;
+    };
+    const snapshot = () => {
+      const p = [...pts.values()];
+      const mid = p.reduce((a, q) => a + q.x, 0) / p.length;
+      const dist = p.length > 1 ? Math.abs(p[0].x - p[1].x) : 0;
+      start = { lo: this.lo, hi: this.hi, dist, mid };
+    };
+    c.addEventListener('pointerdown', (e) => {
+      pts.set(e.pointerId, { x: frac(e.clientX) });
+      c.setPointerCapture?.(e.pointerId);
+      moved = pts.size > 1;
+      snapshot();
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.get(e.pointerId).x = frac(e.clientX);
+      const p = [...pts.values()];
+      const span = start.hi - start.lo;
+      if (p.length > 1) {
+        const dist = Math.abs(p[0].x - p[1].x);
+        if (start.dist < 0.02 || dist < 0.02) return;
+        const mid = (p[0].x + p[1].x) / 2;
+        const newSpan = Math.max(1 / 64, Math.min(1, (span * start.dist) / dist));
+        // Keep the frequency under the fingers' midpoint where it was.
+        const f = start.lo + start.mid * span;
+        this.setView(f - mid * newSpan, f - mid * newSpan + newSpan);
+        moved = true;
+      } else {
+        const dx = p[0].x - start.mid;
+        if (Math.abs(dx) > 0.02) moved = true;
+        if (moved && span < 1) this.setView(start.lo - dx * span, start.hi - dx * span);
+      }
+    });
+    const up = (e) => {
+      if (!pts.has(e.pointerId)) return;
+      const x = pts.get(e.pointerId).x;
+      pts.delete(e.pointerId);
+      if (pts.size) {
+        snapshot();
+        return;
+      }
+      if (moved || e.type === 'pointercancel') return;
+      const now = Date.now();
+      if (now - lastTap < 300 && (this.lo > 0 || this.hi < 1)) {
+        this.setView(0, 1);
+        lastTap = 0;
+        return;
+      }
+      lastTap = now;
+      const f = this.lo + x * (this.hi - this.lo);
+      this.onTap?.(this.center + (f - 0.5) * this.rate);
+    };
+    c.addEventListener('pointerup', up);
+    c.addEventListener('pointercancel', up);
+  }
+
+  setView(lo, hi) {
+    const span = hi - lo;
+    if (lo < 0) {
+      lo = 0;
+      hi = span;
     }
+    if (hi > 1) {
+      hi = 1;
+      lo = 1 - span;
+    }
+    this.lo = Math.max(0, lo);
+    this.hi = Math.min(1, hi);
+    this.renderLabels();
+    this.onZoom?.(this.hi - this.lo);
   }
 
   resize() {
@@ -74,9 +152,12 @@ export class Scope {
   }
 
   renderLabels() {
-    const parts = [-0.4, -0.2, 0, 0.2, 0.4].map((f) => {
-      const mhz = (this.center + f * this.rate) / 1e6;
-      return `<span style="left:${(f + 0.5) * 100}%">${mhz.toFixed(f === 0 ? 3 : 1)}</span>`;
+    const span = this.hi - this.lo;
+    const width = span * this.rate;
+    const digits = width < 50e3 ? 4 : width < 500e3 ? 3 : 1;
+    const parts = [0.1, 0.3, 0.5, 0.7, 0.9].map((x) => {
+      const mhz = (this.center + (this.lo + x * span - 0.5) * this.rate) / 1e6;
+      return `<span style="left:${x * 100}%">${mhz.toFixed(digits)}</span>`;
     });
     this.labels.innerHTML = parts.join('');
   }
@@ -122,24 +203,29 @@ export class Scope {
     const ctx = this.specCtx;
     this.drawGrid();
 
+    // Visible bins (zoom).
+    const span = this.hi - this.lo;
+    const b0 = this.lo * n;
+    const bn = span * n;
     // Passband of the demodulator, centred on the tuned frequency.
-    const bwPx = (this.bandwidth / this.rate) * w;
+    const cx = ((0.5 - this.lo) / span) * w;
+    const bwPx = (this.bandwidth / this.rate / span) * w;
     ctx.fillStyle = 'rgba(80,160,255,0.15)';
-    ctx.fillRect(w / 2 - bwPx / 2, 0, bwPx, h);
+    ctx.fillRect(cx - bwPx / 2, 0, bwPx, h);
     ctx.strokeStyle = 'rgba(255,80,80,0.8)';
     ctx.beginPath();
-    ctx.moveTo(w / 2, 0);
-    ctx.lineTo(w / 2, h);
+    ctx.moveTo(cx, 0);
+    ctx.lineTo(cx, h);
     ctx.stroke();
 
     // Trace: take the max of the bins that fall in each pixel column.
     ctx.beginPath();
     const yOf = (v) => h - ((v - MIN_DB) / (MAX_DB - MIN_DB)) * h;
     for (let x = 0; x < w; x++) {
-      const a = Math.floor((x / w) * n);
-      const b = Math.max(a + 1, Math.floor(((x + 1) / w) * n));
+      const a = Math.min(n - 1, Math.floor(b0 + (x / w) * bn));
+      const b = Math.max(a + 1, Math.floor(b0 + ((x + 1) / w) * bn));
       let m = -Infinity;
-      for (let i = a; i < b; i++) m = Math.max(m, s[i]);
+      for (let i = a; i < b && i < n; i++) m = Math.max(m, s[i]);
       const y = yOf(m);
       if (x === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
@@ -158,10 +244,10 @@ export class Scope {
     fctx.drawImage(this.fall, 0, 0, fw, this.fall.height - 1, 0, 1, fw, this.fall.height - 1);
     const px = this.row.data;
     for (let x = 0; x < fw; x++) {
-      const a = Math.floor((x / fw) * n);
-      const b = Math.max(a + 1, Math.floor(((x + 1) / fw) * n));
+      const a = Math.min(n - 1, Math.floor(b0 + (x / fw) * bn));
+      const b = Math.max(a + 1, Math.floor(b0 + ((x + 1) / fw) * bn));
       let m = -Infinity;
-      for (let i = a; i < b; i++) m = Math.max(m, db[i]);
+      for (let i = a; i < b && i < n; i++) m = Math.max(m, db[i]);
       const t = Math.max(0, Math.min(1, (m - MIN_DB) / (MAX_DB - MIN_DB)));
       const k = Math.round(t * 255) * 3;
       px[x * 4] = this.lut[k];

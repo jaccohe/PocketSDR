@@ -13,7 +13,41 @@ function makeDecoder() {
     onEnsemble: (snap) => postMessage({ type: 'ensemble', snap }),
     onAu: (au, cfg) => postMessage({ type: 'au', au, cfg }, [au.buffer]),
     onStatus: (status) => postMessage({ type: 'status', status }),
+    onDls: (text) => postMessage({ type: 'dls', text }),
+    onSlide: (slide) => postMessage({ type: 'slide', slide }),
   });
+}
+
+// Demo cover art, drawn here so the demo needs no image files.
+const COLORS = { 0x8f11: ['#ff5f6d', '#ffc371'], 0x8f12: ['#1d2b64', '#5b86e5'], 0x8f13: ['#3a1c71', '#d76d77'] };
+async function makeSlide({ sid, label, artist, title, k }) {
+  if (typeof OffscreenCanvas === 'undefined') return null;
+  const c = new OffscreenCanvas(320, 240);
+  const g = c.getContext('2d');
+  const [a, b] = COLORS[sid] ?? ['#333', '#777'];
+  const grad = g.createLinearGradient(0, 0, 320, 240);
+  grad.addColorStop(0, k % 2 ? b : a);
+  grad.addColorStop(1, k % 2 ? a : b);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 320, 240);
+  g.globalAlpha = 0.18;
+  g.fillStyle = '#fff';
+  for (let i = 0; i < 6; i++) {
+    g.beginPath();
+    g.arc(250 - i * 20, 70 + k * 25, 30 + i * 22, 0, Math.PI * 2);
+    g.lineWidth = 3;
+    g.strokeStyle = '#fff';
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  g.font = 'bold 15px sans-serif';
+  g.fillText(label.toUpperCase(), 18, 30);
+  g.font = 'bold 26px sans-serif';
+  g.fillText(title, 18, 190, 290);
+  g.font = '18px sans-serif';
+  g.fillText(artist, 18, 218, 290);
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.7 });
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: 'image/jpeg', name: `${label}-${k}.jpg` };
 }
 
 function demoTick() {
@@ -49,7 +83,7 @@ onmessage = (e) => {
       clearInterval(demoTimer);
       demo = null;
       if (m.on) {
-        demo = new DemoTransmitter(m.aac);
+        demo = new DemoTransmitter(m.aac, makeSlide);
         demoTimer = setInterval(demoTick, 96);
       }
       decoder.reset();

@@ -297,9 +297,7 @@ footer { padding: 1rem; }
 .found-list .saved { color: var(--muted); font-size: .7rem; }
 
 /* Radio tab: FM / DAB+ switch */
-.seg { display: flex; gap: 0; margin: .25rem 1rem .5rem; border: 1px solid var(--line); border-radius: .6rem; overflow: hidden; }
-.seg button { flex: 1; padding: .55rem; border: 0; background: var(--panel); color: var(--muted); font-weight: 600; }
-.seg button.on { background: var(--accent); color: white; }
+#rxMode button.active { background: var(--accent); color: white; }
 #rxView.dab-mode .display, #rxView.dab-mode .presets, #rxView.dab-mode .fm-only,
 #rxView.dab-mode #play, #rxView.dab-mode #record { display: none; }
 #rxView.dab-mode .transport { margin-top: .5rem; }
@@ -321,3 +319,31 @@ footer { padding: 1rem; }
 .dab-list .svc .n { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dab-list .svc small { color: var(--muted); font-weight: 400; display: block; font-size: .8rem; }
 .dab-list .svc .r { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+
+/* Scope: zoom and full screen */
+.scope canvas { touch-action: pan-y; }
+.scope-tools { position: absolute; top: .35rem; right: .5rem; z-index: 2; display: flex; gap: .4rem; align-items: center; }
+.scope-btn { width: 2.4rem; height: 2.4rem; border-radius: .5rem; border: 1px solid var(--line); background: rgba(13,17,23,.75); color: var(--text, #e6edf3); font-size: 1.2rem; }
+.zoom-info { font-size: .75rem; color: var(--muted); background: rgba(13,17,23,.75); padding: .15rem .45rem; border-radius: .4rem; }
+.fs-info { position: absolute; top: .45rem; left: .75rem; z-index: 2; font-size: 1rem; font-weight: 600; background: rgba(13,17,23,.75); padding: .2rem .6rem; border-radius: .4rem; }
+.scope.full { position: fixed; inset: 0; z-index: 50; margin: 0; background: #05070d; display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); }
+.scope.full canvas { touch-action: none; }
+.scope.full #spectrum { height: 35vh; flex: none; }
+.scope.full #waterfall { flex: 1 1 0; height: 0; min-height: 0; }
+.scope.full .scale { flex: none; font-size: .8rem; }
+
+/* Airband */
+.air { margin: .75rem 1rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--panel); }
+.air-head { display: flex; align-items: center; justify-content: space-between; }
+.air h2 { font-size: 1rem; margin: .2rem 0; }
+.air .check { font-size: .85rem; color: var(--muted); }
+.air-list { list-style: none; margin: .5rem 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; }
+.air-list button { width: 100%; text-align: left; padding: .5rem .6rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); }
+.air-list button.current { border-color: var(--accent); }
+.air-list button.busy { border-color: var(--ok); }
+.air-list small { display: block; color: var(--muted); font-size: .75rem; }
+.air-custom { display: flex; gap: .4rem; }
+.air-custom input { flex: 1; min-width: 0; padding: .5rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); color: inherit; }
+.aprs-sym { display: block; font-size: 20px; line-height: 24px; text-align: center; filter: drop-shadow(0 0 2px rgba(0,0,0,.9)); }
+.dab-slide { display: block; width: 100%; max-width: 320px; aspect-ratio: 4 / 3; object-fit: cover; margin: 0 auto .7rem; border-radius: .6rem; background: var(--line); }
+.dab-dls { margin: 0 0 .6rem; padding: .45rem .6rem; border-left: 3px solid var(--accent); background: rgba(255,255,255,.04); border-radius: .3rem; font-size: .95rem; line-height: 1.35; }

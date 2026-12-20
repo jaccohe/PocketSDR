@@ -34,7 +34,7 @@ export function bindDab(app) {
     app.save();
     $('rxView').classList.toggle('dab-mode', mode === 'dab');
     $('dabView').hidden = mode !== 'dab';
-    for (const b of $('rxMode').querySelectorAll('button')) b.classList.toggle('on', b.dataset.mode === mode);
+    for (const b of $('rxMode').querySelectorAll('button')) b.classList.toggle('active', b.dataset.mode === mode);
     renderNow();
   }
   for (const b of $('rxMode').querySelectorAll('button')) {
@@ -190,6 +190,7 @@ export function bindDab(app) {
     renderNow();
   };
   dab.onStatus = () => renderNow();
+  dab.onPad = () => renderPad();
   app.onJobChange(() => {
     if (app.job !== 'dab') {
       tunedHz = 0;
@@ -230,7 +231,38 @@ export function bindDab(app) {
     $('dabPlay').textContent = on && !scanning ? '■ Stop' : '▶ Luister';
     $('dabPlay').classList.toggle('active', on && !scanning);
     app.setJobLabel('dab', sv ? `DAB+ · ${sv.label}` : `DAB+ · ${channelName(tunedHz)}`);
+    renderPad();
   }
+
+  function renderPad() {
+    const on = app.job === 'dab' && !scanning;
+    const text = on ? dab.dls : '';
+    $('dabDls').hidden = !text;
+    $('dabDls').textContent = text;
+    const img = $('dabSlide');
+    if (on && dab.slide) {
+      if (img.getAttribute('src') !== dab.slide) img.src = dab.slide;
+      img.hidden = false;
+    } else {
+      img.hidden = true;
+      img.removeAttribute('src');
+    }
+    // Lock screen and notification: station, title and cover.
+    if (on && 'mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
+      const sv = current && findService(current.hz, current.sid);
+      const key = `${sv?.label}|${text}|${dab.slide}`;
+      if (key !== lastMeta) {
+        lastMeta = key;
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: text.replace(/^Nu:\s*/, '') || sv?.label || 'DAB+',
+          artist: sv?.label ?? '',
+          album: 'PocketSDR · DAB+',
+          artwork: dab.slide ? [{ src: dab.slide, sizes: '320x240', type: 'image/jpeg' }] : [],
+        });
+      }
+    }
+  }
+  let lastMeta = '';
 
   function renderList() {
     const ul = $('dabList');
