@@ -2,19 +2,31 @@
 // In demo mode it also runs a transmitter and feeds its own receiver.
 import { DabDecoder } from './decoder.js';
 import { DemoTransmitter } from './demo.js';
+import { DAB_RATE } from './tables.js';
 
 let decoder = makeDecoder();
 let demo = null; // DemoTransmitter while the demo runs
 let demoTimer = 0;
 let tuned = 0;
+// How busy the decoder keeps this worker: time spent / duration of the samples.
+// Above 1 the phone can't keep up, and the audio stutters.
+let load = 0;
+let busy = 0;
+let signal = 0;
+
+// Every tune gets a new number. Results carry it, so the page can ignore what
+// is still coming from the channel it just left.
+let gen = 0;
+const post = (msg, transfer = []) => postMessage({ ...msg, gen }, transfer);
 
 function makeDecoder() {
   return new DabDecoder({
-    onEnsemble: (snap) => postMessage({ type: 'ensemble', snap }),
-    onAu: (au, cfg) => postMessage({ type: 'au', au, cfg }, [au.buffer]),
-    onStatus: (status) => postMessage({ type: 'status', status }),
-    onDls: (text) => postMessage({ type: 'dls', text }),
-    onSlide: (slide) => postMessage({ type: 'slide', slide }),
+    onEnsemble: (snap) => post({ type: 'ensemble', snap }),
+    onAu: (au, cfg) => post({ type: 'au', au, cfg }, [au.buffer]),
+    onGap: (seconds) => post({ type: 'gap', seconds }),
+    onStatus: (status) => post({ type: 'status', status: { ...status, load } }),
+    onDls: (text) => post({ type: 'dls', text }),
+    onSlide: (slide) => post({ type: 'slide', slide }),
   });
 }
 
@@ -61,18 +73,27 @@ onmessage = (e) => {
   const m = e.data;
   switch (m.type) {
     case 'samples': {
-      if (demo) return;
+      if (demo || m.gen !== gen) return;
+      const t0 = performance.now();
+      // Unsigned bytes with 128 as zero (as the dongle sends them).
       const n = m.I.length;
       const I = new Float32Array(n);
       const Q = new Float32Array(n);
       for (let i = 0; i < n; i++) {
-        I[i] = m.I[i] / 128;
-        Q[i] = m.Q[i] / 128;
+        I[i] = (m.I[i] - 128) / 128;
+        Q[i] = (m.Q[i] - 128) / 128;
       }
       decoder.process(I, Q);
+      busy += performance.now() - t0;
+      signal += (n / DAB_RATE) * 1000;
+      if (signal >= 1000) {
+        load = busy / signal;
+        busy = signal = 0;
+      }
       break;
     }
     case 'tune':
+      gen = m.gen;
       tuned = m.hz;
       decoder.reset();
       break;

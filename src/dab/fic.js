@@ -63,7 +63,9 @@ export class FicDecoder {
 
   /** Decodes the 9216 soft bits of FIC symbols 1..3 (one frame, 4 FIB groups). */
   decodeFrame(soft) {
+    this.frameCif = null;
     for (let g = 0; g < 4; g++) {
+      this.group = g;
       this.viterbi.decode(soft, g * 2304, FIC_PLAN, this.bits);
       const b = this.bytes;
       for (let i = 0; i < 96; i++) {
@@ -104,6 +106,10 @@ export class FicDecoder {
     const f = d.subarray(1);
     const e = this.ensemble;
     if (ext === 0 && f.length >= 4) {
+      // CIF counter (mod 5000) of the CIF this FIB group belongs to; minus the
+      // group number it gives the first CIF of the frame.
+      const cif = (f[2] & 31) * 250 + f[3];
+      if ((f[2] & 31) < 20 && f[3] < 250) this.frameCif = (cif - (this.group ?? 0) + 5000) % 5000;
       const eid = (f[0] << 8) | f[1];
       if (e.eid !== eid) {
         if (e.eid !== null) e.clear();

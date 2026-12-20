@@ -17,11 +17,24 @@ export function bindDab(app) {
   let tunedHz = 0;
 
   function load() {
+    let list = [];
     try {
-      return JSON.parse(localStorage.getItem(STORE) ?? '[]');
+      list = JSON.parse(localStorage.getItem(STORE) ?? '[]');
     } catch {
       return [];
     }
+    // Earlier scans could store an ensemble a second time on the next channel
+    // (leftovers of the channel before). Keep the first one.
+    const key = (e) => `${e.label}|${e.services.map((x) => x.sid).sort().join(',')}`;
+    const seen = new Set();
+    return list
+      .sort((a, b) => a.hz - b.hz)
+      .filter((e) => {
+        const k = key(e);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
   }
   const save = () => localStorage.setItem(STORE, JSON.stringify(ensembles));
   const channelName = (hz) => CHANNELS.find((c) => c.hz === hz)?.name ?? `${(hz / 1e6).toFixed(3)} MHz`;
@@ -103,6 +116,9 @@ export function bindDab(app) {
         $('dabScanProgress').style.width = `${(100 * i) / CHANNELS.length}%`;
         if (!(await tuneTo(ch.hz))) break;
         const e = await listen(ch);
+        // The same ensemble can't be on two channels here: the second sighting
+        // is a leftover of the previous channel (or an image of a strong one).
+        if (e && e.eid != null && found.some((f) => f.eid === e.eid)) continue;
         if (e) {
           found.push(e);
           merge(e);
@@ -156,6 +172,7 @@ export function bindDab(app) {
     return {
       channel: ch.name,
       hz: ch.hz,
+      eid: snap.eid,
       label: snap.label || `Ensemble ${ch.name}`,
       services: snap.services.filter((x) => x.dabPlus && x.ready).map(({ sid, label, pty, bitrate }) => ({ sid, label, pty, bitrate })),
     };
@@ -224,7 +241,8 @@ export function bindDab(app) {
       if (dab.player.error) state = dab.player.error;
       else if (!st.synced) state = `Geen DAB-signaal op ${channelName(tunedHz)}…`;
       else if (!a || !a.auOk || !dab.player.played) state = 'Signaal gevonden, geluid laden…';
-      else state = a.auBad > a.auOk / 10 ? 'Ontvangst hapert: probeer de antenne te verplaatsen.' : 'Ontvangst goed';
+      else if (st.load > 0.9) state = 'Je telefoon kan het decoderen niet bijhouden: sluit andere apps of zet de batterijbesparing uit.';
+      else state = a.auBad + 6 * (a.lost ?? 0) > a.auOk / 10 ? 'Ontvangst hapert: probeer de antenne te verplaatsen.' : 'Ontvangst goed';
     }
     $('dabState').textContent = state;
     $('dabPlay').disabled = !current && !on;
@@ -240,9 +258,13 @@ export function bindDab(app) {
     $('dabDls').hidden = !text;
     $('dabDls').textContent = text;
     const img = $('dabSlide');
+    img.onerror ??= () => (img.hidden = true);
     if (on && dab.slide) {
-      if (img.getAttribute('src') !== dab.slide) img.src = dab.slide;
-      img.hidden = false;
+      // Shown once it has loaded; a damaged image stays hidden.
+      if (img.getAttribute('src') !== dab.slide) {
+        img.onload = () => (img.hidden = false);
+        img.src = dab.slide;
+      }
     } else {
       img.hidden = true;
       img.removeAttribute('src');

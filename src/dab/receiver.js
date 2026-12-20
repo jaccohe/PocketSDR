@@ -18,6 +18,8 @@ export class DabReceiver {
     this.dls = ''; // "now playing" text of the selected service
     this.slide = null; // object URL of its latest slideshow image
     this.onPad = null; // () => void
+    this.gen = 0; // tune counter, shared with the worker
+    this.skip = 0; // samples still to throw away after a tune
   }
 
   ensureWorker() {
@@ -25,6 +27,7 @@ export class DabReceiver {
     this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e) => {
       const m = e.data;
+      if (m.gen !== this.gen) return; // from before the last tune
       if (m.type === 'ensemble') {
         this.snapshot = m.snap;
         this.onEnsemble?.(m.snap);
@@ -38,6 +41,8 @@ export class DabReceiver {
         if (this.slide) URL.revokeObjectURL(this.slide);
         this.slide = m.slide ? URL.createObjectURL(new Blob([m.slide.bytes], { type: m.slide.mime })) : null;
         this.onPad?.();
+      } else if (m.type === 'gap') {
+        if (this.active && this.sid !== null) this.player.gap(m.seconds);
       } else if (m.type === 'au') {
         if (this.active && this.sid !== null) this.player.push(m.au, m.cfg);
       }
@@ -65,7 +70,10 @@ export class DabReceiver {
     this.snapshot = { eid: null, label: '', services: [] };
     this.status = { synced: false };
     this.player.stop();
-    this.worker.postMessage({ type: 'tune', hz });
+    this.gen++;
+    // The USB transfers already under way still hold the old channel.
+    this.skip = Math.round(DAB_RATE * 0.3);
+    this.worker.postMessage({ type: 'tune', hz, gen: this.gen });
     if (this.sid !== null) this.worker.postMessage({ type: 'select', sid: this.sid });
   }
 
@@ -91,14 +99,20 @@ export class DabReceiver {
 
   receiveSamples(block) {
     if (!this.active || this.demo || Math.abs(this.rate - DAB_RATE) > 1000) return;
+    // This runs on the UI thread for 2 million samples a second: keep it cheap.
+    // A clamped byte array rounds and clips by itself.
+    if (this.skip > 0) {
+      this.skip -= block.I.length;
+      return;
+    }
     const { I, Q } = block;
     const n = I.length;
-    const i8 = new Int8Array(n);
-    const q8 = new Int8Array(n);
+    const i8 = new Uint8ClampedArray(n);
+    const q8 = new Uint8ClampedArray(n);
     for (let k = 0; k < n; k++) {
-      i8[k] = Math.max(-128, Math.min(127, Math.round(I[k] * 128)));
-      q8[k] = Math.max(-128, Math.min(127, Math.round(Q[k] * 128)));
+      i8[k] = I[k] * 128 + 128;
+      q8[k] = Q[k] * 128 + 128;
     }
-    this.worker.postMessage({ type: 'samples', I: i8, Q: q8 }, [i8.buffer, q8.buffer]);
+    this.worker.postMessage({ type: 'samples', I: i8, Q: q8, gen: this.gen }, [i8.buffer, q8.buffer]);
   }
 }

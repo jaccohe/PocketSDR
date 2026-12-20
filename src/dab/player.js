@@ -14,6 +14,10 @@ export class DabPlayer {
     this.error = '';
     this.level = 0;
     this.played = 0; // decoded audio frames since the last stop
+    // Audio kept in hand. Super frames arrive in bursts (every 96 or 192 ms,
+    // plus the USB transfers), so start with 0.6 s and add more after each underrun.
+    this.lead = 0.6;
+    this.underruns = 0;
   }
 
   static supported() {
@@ -96,11 +100,33 @@ export class DabPlayer {
     const src = this.ac.createBufferSource();
     src.buffer = buf;
     src.connect(this.gain);
-    const now = this.ac.currentTime;
-    // Super frames arrive every 120 ms in bursts; keep 0.4 s in hand.
-    if (this.at < now + 0.05 || this.at > now + 2) this.at = now + 0.4;
-    src.start(this.at);
+    src.start(this.schedule());
     this.at += n / data.sampleRate;
+  }
+
+  /** Start time for the next piece of audio. */
+  schedule() {
+    const now = this.ac.currentTime;
+    if (this.at > now + this.lead + 1.5) this.at = now + this.lead;
+    else if (this.at < now + 0.03) {
+      // Ran dry: build up a larger reserve so it doesn't happen again.
+      if (this.at > 0) {
+        this.underruns++;
+        this.lead = Math.min(1.6, this.lead + 0.2);
+      }
+      this.at = now + this.lead;
+    }
+    return this.at;
+  }
+
+  /**
+   * Audio that could not be decoded: leave its time silent instead of
+   * playing the next frame early, so the reserve doesn't drain.
+   */
+  gap(seconds) {
+    if (!this.ac || this.at === 0) return;
+    if (this.at < this.ac.currentTime + 0.03) return; // already dry; the next frame restarts
+    this.at += seconds;
   }
 
   closeDecoder() {
@@ -114,5 +140,7 @@ export class DabPlayer {
     this.at = 0;
     this.level = 0;
     this.played = 0;
+    this.lead = 0.6;
+    this.underruns = 0;
   }
 }

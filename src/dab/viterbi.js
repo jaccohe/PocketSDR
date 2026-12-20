@@ -22,6 +22,12 @@ for (let r = 0; r < 128; r++) {
 // Expected soft sign of each output, per register: SIGN[r*4 + j] = +1 for 0, -1 for 1.
 const SIGN = new Float32Array(128 * 4);
 for (let r = 0; r < 128; r++) for (let j = 0; j < 4; j++) SIGN[r * 4 + j] = (OUT[r] >> j) & 1 ? -1 : 1;
+// The four outputs of register r as one 4-bit pattern, to look up a branch
+// metric computed once per step for each of the 16 patterns.
+const PAT = new Uint8Array(128);
+for (let r = 0; r < 128; r++) for (let j = 0; j < 4; j++) if (SIGN[r * 4 + j] < 0) PAT[r] |= 1 << j;
+const PAT0 = PAT.subarray(0, 64); // ns, input 0 path
+const PAT1 = PAT.subarray(64, 128); // ns | 64
 
 /** Encodes bits (Uint8Array of 0/1) incl. 6 tail bits: 4*(n+6) mother bits. */
 export function convEncode(bits) {
@@ -80,6 +86,7 @@ export class Viterbi {
     this.next = new Float32Array(64);
     this.mother = new Float32Array(0);
     this.decisions = new Uint8Array(0);
+    this.bm = new Float32Array(16);
   }
 
   /** Expands punctured soft bits to mother code soft bits. */
@@ -115,19 +122,20 @@ export class Viterbi {
     let next = this.next;
     metric.fill(-1e9);
     metric[0] = 0;
+    const bm = this.bm;
     for (let i = 0; i < steps; i++) {
       const s0 = m[4 * i];
       const s1 = m[4 * i + 1];
       const s2 = m[4 * i + 2];
       const s3 = m[4 * i + 3];
+      for (let p = 0; p < 16; p++) {
+        bm[p] = (p & 1 ? -s0 : s0) + (p & 2 ? -s1 : s1) + (p & 4 ? -s2 : s2) + (p & 8 ? -s3 : s3);
+      }
       const base = i * 64;
       for (let ns = 0; ns < 64; ns++) {
         const p0 = ns >> 1;
-        const p1 = p0 | 32;
-        const r0 = ns * 4;
-        const r1 = (ns | 64) * 4;
-        const m0 = metric[p0] + s0 * SIGN[r0] + s1 * SIGN[r0 + 1] + s2 * SIGN[r0 + 2] + s3 * SIGN[r0 + 3];
-        const m1 = metric[p1] + s0 * SIGN[r1] + s1 * SIGN[r1 + 1] + s2 * SIGN[r1 + 2] + s3 * SIGN[r1 + 3];
+        const m0 = metric[p0] + bm[PAT0[ns]];
+        const m1 = metric[p0 | 32] + bm[PAT1[ns]];
         if (m1 > m0) {
           next[ns] = m1;
           dec[base + ns] = 1;

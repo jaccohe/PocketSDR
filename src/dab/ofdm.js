@@ -33,6 +33,7 @@ export class OfdmDemod {
     this.curR = new Float32Array(FFT);
     this.curI = new Float32Array(FFT);
     this.soft = new Float32Array(2 * K);
+    this.pw = new Float32Array(FFT);
     this.need = new Uint8Array(SYMBOLS).fill(1); // which symbols to demodulate
     this.imagSign = 1; // flipped by the decoder if FIC CRCs keep failing
     this.reset();
@@ -47,6 +48,9 @@ export class OfdmDemod {
     this.len = 0;
     this.base = 0;
     this.snr = 0;
+    this.ratioAvg = 0;
+    this.retried = -1;
+    this.resyncs = 0; // times the frame had to be found again (missed samples)
   }
 
   /** Which data symbols (1..75) are needed; the PRS is always processed. */
@@ -73,7 +77,9 @@ export class OfdmDemod {
 
   /** Drops samples that are no longer needed. */
   compact() {
-    let keepFrom = this.synced ? this.u0 - GUARD - NULL_LEN - 64 - this.base : this.len - FRAME_LEN - NULL_LEN;
+    // While synced, keep half a frame before the next one: if samples went
+    // missing, the frame is searched for again there.
+    let keepFrom = this.synced ? this.u0 - GUARD - NULL_LEN - FRAME_LEN / 2 - 64 - this.base : this.len - FRAME_LEN - NULL_LEN;
     keepFrom = Math.max(0, Math.min(this.len, keepFrom));
     if (keepFrom === 0) {
       // Should not happen; drop half to make room.
@@ -99,7 +105,7 @@ export class OfdmDemod {
       }
       const end = this.u0 + (SYMBOLS - 1) * SYMBOL + FFT + 2 * GUARD;
       if (end > this.base + this.len) return;
-      this.demodFrame();
+      if (!this.demodFrame()) return;
     }
   }
 
@@ -111,15 +117,17 @@ export class OfdmDemod {
     this.len -= k;
   }
 
-  /** Finds a frame start in the buffer. */
-  acquire() {
+  /** Finds a frame start in the buffer, from absolute sample `from` on. */
+  acquire(from = this.base) {
     const B = 32;
-    const nb = Math.floor(this.len / B);
+    const o = from - this.base;
+    const nb = Math.floor((this.len - o) / B);
+    if (nb <= 0) return false;
     const e = new Float64Array(nb);
     let total = 0;
     for (let b = 0; b < nb; b++) {
       let s = 0;
-      for (let i = b * B; i < b * B + B; i++) s += this.re[i] * this.re[i] + this.im[i] * this.im[i];
+      for (let i = o + b * B; i < o + b * B + B; i++) s += this.re[i] * this.re[i] + this.im[i] * this.im[i];
       e[b] = s;
       total += s;
     }
@@ -143,7 +151,7 @@ export class OfdmDemod {
     let rise = bestAt + w;
     const thr = 0.5 * avg;
     while (rise < nb && e[rise] < thr) rise++;
-    const prsStart = this.base + rise * B; // roughly start of the PRS guard
+    const prsStart = from + rise * B; // roughly start of the PRS guard
     let u0 = prsStart + GUARD;
     if (u0 + FRAME_LEN + FFT > this.base + this.len) return false;
     // Fractional frequency from the cyclic prefixes of the frame.
@@ -161,6 +169,7 @@ export class OfdmDemod {
     this.synced = true;
     this.lost = 0;
     this.frames = 0;
+    this.ratioAvg = t.ratio;
     return true;
   }
 
@@ -258,11 +267,13 @@ export class OfdmDemod {
       I[n] = i;
     }
     this.fft.transform(R, I, true);
+    const pw = this.pw;
     let max = 0;
     let at = 0;
     let sum = 0;
     for (let n = 0; n < FFT; n++) {
       const m = R[n] * R[n] + I[n] * I[n];
+      pw[n] = m;
       sum += m;
       if (m > max) {
         max = m;
@@ -270,24 +281,56 @@ export class OfdmDemod {
       }
     }
     const ratio = max / (sum / FFT);
+    // In a single frequency network the same programme comes from several
+    // transmitters. Line the window up with the earliest strong echo, not the
+    // strongest: otherwise the earlier ones spill over from the next symbol.
+    const floor = Math.max(0.1 * max, 8 * (sum / FFT));
+    for (let d = Math.floor(GUARD / 2); d > 0; d--) {
+      const n = (at - d + FFT) % FFT;
+      if (pw[n] > floor) {
+        at = n;
+        break;
+      }
+    }
     let delay = at > FFT / 2 ? at - FFT : at;
     // Our window starts LEAD samples early, so a path exactly on time shows at +LEAD.
     delay -= LEAD;
     return { delay, ratio };
   }
 
+  /** Demodulates the frame at u0; false when it needs more samples first. */
   demodFrame() {
     const u0 = this.u0;
-    // Timing check on the PRS.
+    // Timing check on the PRS. A healthy signal gives a steady peak; one far
+    // below the usual means the frame isn't where it should be.
     const t = this.impulse(u0);
-    if (t.ratio < 4 || Math.abs(t.delay) > GUARD) {
-      if (++this.lost >= 3) {
-        this.synced = false;
-        this.onFrame({ synced: false });
-        return;
+    const good = t.ratio >= Math.max(4, 0.15 * this.ratioAvg) && Math.abs(t.delay) <= GUARD;
+    if (good) {
+      this.lost = 0;
+      this.ratioAvg = 0.9 * this.ratioAvg + 0.1 * t.ratio;
+    } else if (this.retried !== u0) {
+      // Samples went missing (the phone didn't fetch them from the dongle in
+      // time): look for the frame again around here instead of waiting three
+      // frames to notice.
+      const from = Math.max(this.base, u0 - GUARD - NULL_LEN - FRAME_LEN / 2);
+      if (from + 2 * FRAME_LEN + FFT > this.base + this.len) return false; // wait for enough samples
+      this.retried = u0;
+      const freq = this.freq;
+      if (this.acquire(from)) {
+        this.resyncs++;
+        this.jumped = true;
+        return true; // demodulate at the new position
       }
-    } else this.lost = 0;
-    const adj = t.ratio >= 4 && Math.abs(t.delay) <= GUARD ? Math.round(t.delay) : 0;
+      this.synced = true;
+      this.freq = freq;
+      this.u0 = u0;
+    }
+    if (!good && ++this.lost >= 3) {
+      this.synced = false;
+      this.onFrame({ synced: false });
+      return true;
+    }
+    const adj = good ? Math.round(t.delay) : 0;
     const base = u0 + adj;
     // PRS: reference for the first data symbol.
     this.window(base, this.prevR, this.prevI);
@@ -343,6 +386,10 @@ export class OfdmDemod {
     this.quality = snrN ? 1 - snrSum / snrN : 0;
     this.u0 = base + FRAME_LEN;
     this.frames++;
-    this.onFrame({ synced: true, freq: this.freq, ratio: t.ratio, quality: this.quality, delay: adj });
+    // A jump in timing means samples went missing in the previous frame.
+    const jump = this.jumped || Math.abs(adj) > 64;
+    this.jumped = false;
+    this.onFrame({ synced: true, freq: this.freq, ratio: t.ratio, quality: this.quality, delay: adj, jump, resyncs: this.resyncs });
+    return true;
   }
 }

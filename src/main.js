@@ -65,7 +65,9 @@ const ism = new IsmReceiver();
 const dab = new DabReceiver();
 dab.player.setVolume(settings.volume / 100);
 const JOBS = {
-  dab: { rx: dab, rate: DAB_RATE, center: 0, label: 'DAB+', tab: 'rx' },
+  // Fewer, larger USB transfers for DAB: a busy moment on the page then doesn't
+  // lose samples (each one lost costs the decoder a frame or more).
+  dab: { rx: dab, rate: DAB_RATE, center: 0, label: 'DAB+', tab: 'rx', buffersPerSecond: 8 },
   adsb: { rx: adsb, rate: ADSB_RATE, center: ADSB_FREQ, label: 'Vliegtuigen · 1090 MHz', tab: 'map' },
   ais: { rx: ais, rate: AIS_RATE, center: AIS_CENTER, label: 'Schepen · 162 MHz', tab: 'map' },
   aprs: { rx: aprs, rate: APRS_RATE, center: APRS_CENTER, label: 'APRS · 144,800 MHz', tab: 'map' },
@@ -413,6 +415,7 @@ async function startJob(id, center) {
   demodulator.setVolume(0);
   j.rx.start();
   await setRateAndFrequency(j.rate, j.center);
+  if (j.buffersPerSecond) await radio.setOptions({ buffersPerSecond: j.buffersPerSecond });
   setStatus(demo ? 'Demo: gesimuleerde signalen' : 'Ontvangen');
   onJobChange();
   return true;
@@ -458,6 +461,7 @@ async function setRateAndFrequency(rate, hz) {
 /** Forget the decoder state (the radio may already have stopped). */
 function endJob() {
   if (!job) return;
+  if (JOBS[job].buffersPerSecond) radio?.setOptions({});
   JOBS[job].rx.stop();
   job = null;
   onJobChange();

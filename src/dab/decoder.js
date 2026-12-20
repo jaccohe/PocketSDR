@@ -10,7 +10,7 @@ import { BITS_PER_SYMBOL, CIF_BITS, CU_BITS, CIF_SYMBOLS, FIC_SYMBOLS } from './
 const MSC_FIRST = FIC_SYMBOLS + 1; // data symbol index of the first MSC symbol
 
 export class DabDecoder {
-  constructor({ onEnsemble = () => {}, onAu = () => {}, onStatus = () => {}, onDls = () => {}, onSlide = () => {} } = {}) {
+  constructor({ onEnsemble = () => {}, onAu = () => {}, onGap = () => {}, onStatus = () => {}, onDls = () => {}, onSlide = () => {} } = {}) {
     this.onEnsemble = onEnsemble;
     this.onAu = onAu;
     this.onStatus = onStatus;
@@ -28,8 +28,10 @@ export class DabDecoder {
     this.superframe = new SuperframeDecoder((au, cfg) => {
       this.pad.au(au);
       this.onAu(au, cfg);
-    });
+    }, (seconds) => onGap(seconds));
     this.lastStatus = 0;
+    this.nextCif = null; // CIF counter expected in the next frame
+    this.missedCifs = 0;
     this.framesSinceFicOk = 0;
     this.selectSymbols();
   }
@@ -66,6 +68,9 @@ export class DabDecoder {
     this.selected = subch;
     const sub = subch !== null ? this.ensemble.subchannels.get(subch) : null;
     this.channel = sub?.plan ? new SubchannelDecoder(sub) : null;
+    this.nextCif = null;
+    this.emptyCif = null;
+    this.held = null;
     this.superframe.reset();
     this.pad.reset();
     this.pad.onDls('');
@@ -81,6 +86,7 @@ export class DabDecoder {
       const last = Math.floor(((sub.start + sub.size) * CU_BITS - 1) / BITS_PER_SYMBOL);
       for (let c = 0; c < 4; c++) for (let s = first; s <= last; s++) need.push(MSC_FIRST + c * CIF_SYMBOLS + s);
       this.mscSoft = new Float32Array(4 * CIF_BITS);
+      this.held = null;
     }
     this.ofdm.setNeeded(need);
   }
@@ -114,11 +120,16 @@ export class DabDecoder {
       this.onEnsemble(this.snapshot());
     }
     if (info.synced && this.channel && this.mscSoft) {
-      const sub = this.channel.sub;
-      for (let c = 0; c < 4; c++) {
-        const bytes = this.channel.push(this.mscSoft, c * CIF_BITS + sub.start * CU_BITS);
-        if (bytes) this.superframe.push(bytes);
+      // A frame is held back one frame: if the next one shows that samples
+      // went missing inside it, its bits are worthless and are erased.
+      if (this.held) {
+        if (info.jump) this.held.fill(0);
+        this.pushFrame(this.held);
       }
+      this.fillMissedCifs();
+      const t = this.held ?? new Float32Array(this.mscSoft.length);
+      this.held = this.mscSoft;
+      this.mscSoft = t;
     }
     const now = Date.now();
     if (now - this.lastStatus > 500 || !!info.synced !== this.wasSynced) {
@@ -131,7 +142,43 @@ export class DabDecoder {
         ficOk: this.fic.ok,
         ficBad: this.fic.bad,
         audio: { ...this.superframe.stats },
+        resyncs: info.resyncs ?? 0,
+        missedCifs: this.missedCifs,
       });
+    }
+  }
+
+  pushFrame(soft) {
+    const sub = this.channel.sub;
+    for (let c = 0; c < 4; c++) {
+      const bytes = this.channel.push(soft, c * CIF_BITS + sub.start * CU_BITS);
+      if (bytes) this.superframe.push(bytes);
+    }
+  }
+
+  /**
+   * Frames that were lost (missed samples, a fade) leave a hole in the time
+   * interleaver and the super frame rhythm. The FIC's CIF counter says how
+   * big: fill it with "don't know" bits so the CIFs around it still decode.
+   */
+  fillMissedCifs() {
+    const now = this.fic.frameCif;
+    const expected = this.nextCif;
+    this.nextCif = now != null ? (now + 4) % 5000 : expected != null ? (expected + 4) % 5000 : null;
+    if (now == null || expected == null) return;
+    const missed = (now - expected + 5000) % 5000;
+    if (missed === 0) return;
+    if (missed > 64 || missed % 4) {
+      // Too long ago (or the counter makes no sense): start over.
+      this.channel = new SubchannelDecoder(this.channel.sub);
+      this.superframe.reset();
+      return;
+    }
+    this.missedCifs += missed;
+    const empty = this.emptyCif ?? (this.emptyCif = new Float32Array(this.channel.bits));
+    for (let c = 0; c < missed; c++) {
+      const bytes = this.channel.push(empty, 0);
+      if (bytes) this.superframe.push(bytes);
     }
   }
 
