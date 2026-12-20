@@ -6,11 +6,13 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { NAV_STATUS, shipTypeName, shipCategory } from '../ais.js';
 import { symbolIcon } from '../aprs.js';
+import { landing } from '../sonde.js';
 
 const KINDS = {
   planes: { job: 'adsb', icon: '✈', start: '▶ Start vliegtuigen', zoom: 8 },
   ships: { job: 'ais', icon: '🚢', start: '▶ Start schepen', zoom: 11 },
   aprs: { job: 'aprs', icon: '📡', start: '▶ Start APRS', zoom: 10 },
+  sondes: { job: 'sonde', icon: '🎈', start: '▶ Zoek radiosondes', zoom: 8 },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -80,6 +82,15 @@ export function bindMapTab(app) {
         key: `a${a.icao}`, src: a, lat: a.lat, lon: a.lon, seen: a.seen, rot: a.track ?? 0,
         title: a.callsign || a.hex, color: altColor(a.ground ? 0 : a.alt), path: PLANE, size: 26,
       }));
+    }
+    if (kind === 'sondes') {
+      const out = [];
+      for (const v of app.sonde.sondes.values()) {
+        out.push({ key: `b${v.id}`, src: v, lat: v.lat, lon: v.lon, seen: v.seen, title: v.id, emoji: v.burst ? '🪂' : '🎈', color: '#ff7b72', size: 26 });
+        const l = landing(v);
+        if (l) out.push({ key: `l${v.id}`, src: v, lat: l.lat, lon: l.lon, seen: v.seen, title: `landing ~${l.minutes} min`, emoji: '🎯', color: '#ff7b72', size: 22, noList: true });
+      }
+      return out;
     }
     if (kind === 'aprs') {
       return [...app.aprs.stations.values()].map((v) => ({
@@ -172,6 +183,7 @@ export function bindMapTab(app) {
   // when an update arrives.
   const items = new Map(); // key -> { li, button, ic, strong, sub, side }
   function renderList(list) {
+    list = list.filter((t) => !t.noList);
     const ul = $('mapList');
     if (!list.length) {
       items.clear();
@@ -179,12 +191,13 @@ export function bindMapTab(app) {
       const li = document.createElement('li');
       li.className = 'empty';
       const running = app.job === jobId();
-      const what = { planes: 'vliegtuigen', ships: 'schepen', aprs: 'radioamateurs' }[kind];
+      const what = { planes: 'vliegtuigen', ships: 'schepen', aprs: 'radioamateurs', sondes: 'radiosondes' }[kind];
       li.textContent = running
         ? {
           planes: 'Luisteren naar 1090 MHz… nog geen vliegtuigen gehoord.',
           ships: 'Luisteren naar 162 MHz… nog geen schepen gehoord. AIS-zenders melden zich elke paar seconden tot minuten.',
           aprs: 'Luisteren naar 144,800 MHz… nog geen APRS-stations gehoord. Stations melden zich meestal elke 1 tot 30 minuten.',
+          sondes: 'Zoeken tussen 400 en 406 MHz… nog geen radiosonde gehoord. De Bilt laat ze rond 00, 06, 12 en 18 uur UTC op; ze zijn tot een paar honderd km ver te horen.',
         }[kind]
         : `Druk op Start om ${what} te zoeken.`;
       ul.append(li);
@@ -240,6 +253,13 @@ export function bindMapTab(app) {
       if (v.vrate) p.push(v.vrate > 0 ? '↗' : '↘');
       return p.join(' · ') || v.hex;
     }
+    if (kind === 'sondes') {
+      const p = [];
+      if (v.alt !== null) p.push(`${nf(v.alt)} m`);
+      if (v.climb !== null) p.push(`${v.climb > 0 ? '↑' : '↓'} ${nf(Math.abs(v.climb), 1)} m/s`);
+      if (v.temp !== null) p.push(`${nf(v.temp, 1)} °C`);
+      return p.join(' · ') || 'nog geen positie';
+    }
     if (kind === 'aprs') {
       const p = [];
       if (v.speed) p.push(`${nf(v.speed)} km/u`);
@@ -272,6 +292,17 @@ export function bindMapTab(app) {
       if (v.track !== null) rows.push(['Koers', `${v.track}°`]);
       if (v.vrate) rows.push(['Stijgen', `${v.vrate > 0 ? '+' : ''}${nf(v.vrate)} ft/min`]);
       if (v.squawk) rows.push(['Squawk', v.squawk + (v.squawk === '7700' ? ' (NOOD)' : v.squawk === '7600' ? ' (radio kapot)' : v.squawk === '7500' ? ' (kaping)' : '')]);
+    } else if (kind === 'sondes') {
+      title = v.id;
+      small = `RS41 · ${(v.freq / 1e6).toLocaleString('nl-NL', { minimumFractionDigits: 2 })} MHz`;
+      rows.push(['Hoogte', v.alt !== null ? `${nf(v.alt)} m (hoogste ${nf(v.maxAlt)} m)` : '–']);
+      if (v.climb !== null) rows.push([v.climb >= 0 ? 'Stijgen' : 'Dalen', `${nf(Math.abs(v.climb), 1)} m/s${v.burst ? ' · ballon is geknapt' : ''}`]);
+      if (v.speed !== null) rows.push(['Wind', `${nf(v.speed * 3.6)} km/u, richting ${nf(v.heading)}°`]);
+      if (v.temp !== null) rows.push(['Temperatuur', `${nf(v.temp, 1)} °C`]);
+      else rows.push(['Temperatuur', 'wacht op de kalibratie (ongeveer een minuut)']);
+      const l = landing(v);
+      if (l) rows.push(['Landt', `over ongeveer ${l.minutes} min, bij 🎯 op de kaart`]);
+      rows.push(['Meer', `<a href="https://sondehub.org/${encodeURIComponent(v.id)}" target="_blank" rel="noopener">SondeHub</a>`]);
     } else if (kind === 'aprs') {
       title = v.call;
       small = `APRS ${symbolIcon(v.table, v.symbol)}`;
@@ -295,7 +326,7 @@ export function bindMapTab(app) {
       rows.push(['Meer', `<a href="https://www.marinetraffic.com/nl/ais/details/ships/mmsi:${v.mmsi}" target="_blank" rel="noopener">MarineTraffic</a>`]);
     }
     if (home && t.lat !== null && t.lat !== undefined) rows.push(['Afstand', `${nf(km(home, t), 1)} km`]);
-    rows.push(['Gehoord', `${ago(v.seen)} geleden · ${v.messages ?? v.packets} berichten`]);
+    rows.push(['Gehoord', `${ago(v.seen)} geleden · ${v.messages ?? v.packets ?? v.frames} berichten`]);
     el.innerHTML = `<h3>${escapeHtml(title)}<small>${escapeHtml(small)}</small></h3><dl>${rows.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`;
   }
 
@@ -318,6 +349,8 @@ export function bindMapTab(app) {
     $('segPlanes').classList.toggle('active', k === 'planes');
     $('segShips').classList.toggle('active', k === 'ships');
     $('segAprs').classList.toggle('active', k === 'aprs');
+    $('segSondes').classList.toggle('active', k === 'sondes');
+    $('mapHintSondes').hidden = k !== 'sondes';
     $('mapHintPlanes').hidden = k !== 'planes';
     $('mapHintShips').hidden = k !== 'ships';
     $('mapHintAprs').hidden = k !== 'aprs';
@@ -340,9 +373,19 @@ export function bindMapTab(app) {
     btn.classList.toggle('active', running);
   }
 
+  // From the ACARS list: show this aircraft on the map.
+  app.showAircraft = (callsign) => {
+    const a = [...app.adsb.aircraft.values()].find((x) => x.callsign === callsign);
+    if (!a) return false;
+    app.showTab('map');
+    if (kind !== 'planes') setKind('planes');
+    select(`a${a.icao}`, true);
+    return true;
+  };
   $('segPlanes').addEventListener('click', () => setKind('planes'));
   $('segShips').addEventListener('click', () => setKind('ships'));
   $('segAprs').addEventListener('click', () => setKind('aprs'));
+  $('segSondes').addEventListener('click', () => setKind('sondes'));
   $('mapStart').addEventListener('click', async () => {
     if (app.job === jobId()) await app.stopJob(false);
     else await app.startJob(jobId());
@@ -387,11 +430,19 @@ export function bindMapTab(app) {
   app.adsb.onUpdate = () => visible && kind === 'planes' && render();
   app.ais.onUpdate = () => visible && kind === 'ships' && render();
   app.aprs.onUpdate = () => visible && kind === 'aprs' && render();
+  let sondeDrawn = 0;
+  app.sonde.onUpdate = () => {
+    // A frame a second: redraw at most every 2 s.
+    if (!visible || kind !== 'sondes' || Date.now() - sondeDrawn < 2000) return;
+    sondeDrawn = Date.now();
+    render();
+  };
   // Forget what hasn't been heard for a while; refresh the "seen" times.
   setInterval(() => {
     app.adsb.prune(60_000);
     app.ais.prune(30 * 60_000);
     app.aprs.prune(2 * 3600_000);
+    app.sonde.prune(3 * 3600_000);
     if (visible) render();
   }, 5000);
   setKind(kind);

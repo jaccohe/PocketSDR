@@ -232,10 +232,11 @@
   </div>
 
   <div id="mapView" hidden>
-    <div class="seg" role="tablist">
+    <div class="seg seg-many" role="tablist">
       <button id="segPlanes" class="active">✈ Vliegtuigen</button>
       <button id="segShips">🚢 Schepen</button>
       <button id="segAprs">📡 APRS</button>
+      <button id="segSondes">🎈 Sondes</button>
     </div>
     <section class="map-wrap">
       <div id="map"></div>
@@ -264,14 +265,17 @@
     <footer>
       <p class="hint" id="mapHintPlanes">Vliegtuigen zenden op 1090 MHz (ADS-B) hun positie, hoogte, snelheid en vluchtnummer. Een korte antenne (ongeveer 7 cm per staafje) bij het raam werkt het best; buiten zie je ze vaak tot 200 km ver.</p>
       <p class="hint" id="mapHintShips" hidden>Schepen zenden op 162 MHz (AIS) hun naam, positie, koers en bestemming. Dat lukt in de buurt van rivieren, kanalen en de kust. Gebruik dezelfde antenne als voor de marifoon.</p>
+      <p class="hint" id="mapHintSondes" hidden>Radiosondes zijn weerballonnen met meetinstrumenten. Het KNMI in De Bilt laat er dagelijks een paar op (Vaisala RS41, tussen 400 en 406 MHz). De app zoekt de band af en volgt de ballon tot ruim 30 km hoogte: positie, hoogte, stijgsnelheid, wind en temperatuur. Na het knappen zie je waar hij ongeveer landt (🎯). Een korte antenne (ongeveer 18 cm per staafje) werkt het best, liefst buiten.</p>
       <p class="hint" id="mapHintAprs" hidden>Radioamateurs zenden op 144,800 MHz (APRS) hun positie, met een symbool voor auto, fiets, huis of weerstation. Een antenne voor de 2-meterband (ongeveer 50 cm per staafje) werkt het best. Ontvangen mag iedereen.</p>
       <p class="hint">De kaart komt van OpenStreetMap en heeft internet nodig. Zonder dongle zie je demo-vliegtuigen, -schepen en -radioamateurs.</p>
     </footer>
   </div>
 
   <div id="alertView" hidden>
-    <div class="seg" role="tablist">
+    <div class="seg seg-many" role="tablist">
       <button id="segP2000" class="active">🚨 P2000</button>
+      <button id="segPocsag">📟 POCSAG</button>
+      <button id="segAcars">✈ ACARS</button>
       <button id="segIsm">🌡 433 MHz</button>
     </div>
     <p class="busy-note" id="alertBusy" hidden></p>
@@ -291,13 +295,42 @@
       </footer>
     </div>
 
+    <div id="pocsagPanel" hidden>
+      <section class="filters">
+        <input id="pocsagFilter" type="search" placeholder="Zoek in tekst of capcode" aria-label="Filter">
+        <label class="freq-field">Frequenties (MHz)
+          <input id="pocsagFreqs" type="text" inputmode="decimal" placeholder="439,9875">
+        </label>
+      </section>
+      <p id="pocsagState" class="hint center"></p>
+      <ul id="pocsagList" class="msg-list"></ul>
+      <footer>
+        <p class="hint">POCSAG is het oudere pagersysteem. Radioamateurs gebruiken het in DAPNET op 439,9875 MHz; ook ziekenhuizen, bedrijven en sommige alarmdiensten hebben eigen zenders. De app hoort 512, 1200 en 2400 baud tegelijk. Je kunt meer frequenties invullen (gescheiden door spaties), zolang ze binnen ongeveer 800 kHz van elkaar liggen: die worden dan allemaal tegelijk gedecodeerd.</p>
+      </footer>
+    </div>
+
+    <div id="acarsPanel" hidden>
+      <section class="filters">
+        <input id="acarsFilter" type="search" placeholder="Zoek op vlucht, registratie of tekst" aria-label="Filter">
+        <label class="check"><input id="acarsEmpty" type="checkbox"> Ook berichten zonder tekst tonen</label>
+      </section>
+      <p id="acarsState" class="hint center"></p>
+      <ul id="acarsList" class="msg-list"></ul>
+      <footer>
+        <p class="hint">ACARS zijn korte tekstberichten tussen vliegtuigen en de grond: posities, brandstof, vertrek- en aankomsttijden, en berichten voor de cockpit. De app luistert tegelijk op 131,525, 131,725 en 131,825 MHz (AM). Staat hetzelfde vliegtuig op de kaart (via de vliegtuigontvanger), tik dan op ✈ om ernaartoe te gaan.</p>
+      </footer>
+    </div>
+
     <div id="ismPanel" hidden>
       <p id="ismState" class="hint center"></p>
       <div id="ismSensors" class="sensor-grid"></div>
+      <h2 class="sub" id="tpmsHead" hidden>🚗 Banden</h2>
+      <ul id="tpmsList" class="tpms-list"></ul>
       <h2 class="sub" id="ismEventsHead" hidden>Knoppen en schakelaars</h2>
       <ul id="ismEvents" class="msg-list"></ul>
       <footer>
         <p class="hint">Op 433,92 MHz zenden draadloze thermometers, deurbellen, afstandsbedieningen en lichtschakelaars. Herkend worden thermometers van het type Nexus, Rubicson, Prologue en Alecto (veel goedkope weerstations), knoppen en sensoren met EV1527 of PT2262, en KlikAanKlikUit. Tik op een thermometer om hem een naam te geven.</p>
+        <p class="hint">Ook de bandenspanningssensoren (TPMS) van auto's zenden hier, als de auto rijdt of net gestopt is: Renault/Dacia, Citroën/Peugeot, Hyundai/Kia en andere met VDO-sensoren, Ford, Toyota en Honda/Hyundai met TRW-sensoren. Je ziet de druk per band en de temperatuur.</p>
       </footer>
     </div>
   </div>
