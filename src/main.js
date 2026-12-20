@@ -238,8 +238,10 @@ async function buildRadio(useDemo) {
     },
     receiveSamples(block) {
       if (job) return;
-      demodulator.receiveSamples(block);
+      // The spectrum first: the demodulator shifts the samples in place to its
+      // listening offset, and the scope needs them as the dongle sent them.
       spectrum.receiveSamples(block);
+      demodulator.receiveSamples(block);
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
