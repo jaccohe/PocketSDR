@@ -248,13 +248,19 @@
     <section class="transport">
       <button id="mapStart" class="primary">▶ Start vliegtuigen</button>
     </section>
+    <label class="check map-option" id="planesAcarsRow"><input id="planesAcars" type="checkbox" checked> Ook ACARS-berichten ontvangen (de dongle wisselt af tussen 1090 en 131 MHz)</label>
     <section id="mapInfo" class="target-info" hidden></section>
     <section id="airBox" class="air">
       <div class="air-head">
         <h2>🎧 Luchtvaartradio</h2>
-        <button id="airStop" class="secondary" hidden>■ Stop</button>
+        <span class="air-btns">
+          <button id="airScan" class="secondary">🔁 Scan</button>
+          <button id="airSkip" class="secondary" hidden>⏭ Overslaan</button>
+          <button id="airStop" class="secondary" hidden>■ Stop</button>
+        </span>
       </div>
       <p id="airNow" class="hint">Luister mee met de verkeerstoren (AM, 118–137 MHz). Kies een vliegveld en tik op een frequentie.</p>
+      <label class="check"><input id="airScanAtis" type="checkbox"> ATIS meenemen in de scan (praat altijd, dus de scan blijft erop hangen)</label>
       <label class="check"><input id="airHop" type="checkbox" checked> Vliegtuigen tussendoor bijwerken (de dongle springt in stiltes even naar 1090 MHz)</label>
       <select id="airField" class="air-field" aria-label="Vliegveld"></select>
       <ul id="airList" class="air-list"></ul>
@@ -263,9 +269,19 @@
         <button class="secondary">Luister</button>
       </form>
     </section>
+    <details id="acarsBox" class="air acars-box">
+      <summary><h2>✉ ACARS-berichten <span id="acarsCount"></span></h2></summary>
+      <section class="filters">
+        <input id="acarsFilter" type="search" placeholder="Zoek op vlucht, registratie of tekst" aria-label="Filter">
+        <label class="check"><input id="acarsEmpty" type="checkbox"> Ook berichten zonder tekst tonen</label>
+      </section>
+      <p id="acarsState" class="hint center"></p>
+      <ul id="acarsList" class="msg-list"></ul>
+      <p class="hint">ACARS zijn korte tekstberichten tussen vliegtuigen en de grond: posities, brandstof, vertrek- en aankomsttijden, en berichten voor de cockpit (AM op 131,525, 131,725 en 131,825 MHz). Eén dongle kan niet tegelijk op 1090 en 131 MHz luisteren, dus hij wisselt af: ongeveer 20 seconden vliegtuigposities, dan 12 seconden ACARS (langer zolang er berichten binnenkomen). Tik op een vliegtuig om zijn berichten te zien.</p>
+    </details>
     <ul id="mapList" class="target-list"></ul>
     <footer>
-      <p class="hint" id="mapHintPlanes">Vliegtuigen zenden op 1090 MHz (ADS-B) hun positie, hoogte, snelheid en vluchtnummer. Een korte antenne (ongeveer 7 cm per staafje) bij het raam werkt het best; buiten zie je ze vaak tot 200 km ver.</p>
+      <p class="hint" id="mapHintPlanes">Vliegtuigen zenden op 1090 MHz (ADS-B) hun positie, hoogte, snelheid en vluchtnummer. Een korte antenne (ongeveer 7 cm per staafje) bij het raam werkt het best; buiten zie je ze vaak tot 200 km ver. Met ACARS aan krijg je ook hun tekstberichten; een vliegtuig met berichten heeft ✉ in de lijst.</p>
       <p class="hint" id="mapHintShips" hidden>Schepen zenden op 162 MHz (AIS) hun naam, positie, koers en bestemming. Dat lukt in de buurt van rivieren, kanalen en de kust. Gebruik dezelfde antenne als voor de marifoon.</p>
       <p class="hint" id="mapHintSondes" hidden>Radiosondes zijn weerballonnen met meetinstrumenten. Het KNMI in De Bilt laat er dagelijks een paar op (Vaisala RS41, tussen 400 en 406 MHz). De app zoekt de band af en volgt de ballon tot ruim 30 km hoogte: positie, hoogte, stijgsnelheid, wind en temperatuur. Na het knappen zie je waar hij ongeveer landt (🎯). Een korte antenne (ongeveer 18 cm per staafje) werkt het best, liefst buiten.</p>
       <p class="hint" id="mapHintAprs" hidden>Radioamateurs zenden op 144,800 MHz (APRS) hun positie, met een symbool voor auto, fiets, huis of weerstation. Een antenne voor de 2-meterband (ongeveer 50 cm per staafje) werkt het best. Ontvangen mag iedereen.</p>
@@ -277,7 +293,6 @@
     <div class="seg seg-many" role="tablist">
       <button id="segP2000" class="active">🚨 P2000</button>
       <button id="segPocsag">📟 POCSAG</button>
-      <button id="segAcars">✈ ACARS</button>
       <button id="segIsm">🌡 433 MHz</button>
     </div>
     <p class="busy-note" id="alertBusy" hidden></p>
@@ -308,18 +323,6 @@
       <ul id="pocsagList" class="msg-list"></ul>
       <footer>
         <p class="hint">POCSAG is het oudere pagersysteem. Radioamateurs gebruiken het in DAPNET op 439,9875 MHz; ook ziekenhuizen, bedrijven en sommige alarmdiensten hebben eigen zenders. De app hoort 512, 1200 en 2400 baud tegelijk. Je kunt meer frequenties invullen (gescheiden door spaties), zolang ze binnen ongeveer 800 kHz van elkaar liggen: die worden dan allemaal tegelijk gedecodeerd.</p>
-      </footer>
-    </div>
-
-    <div id="acarsPanel" hidden>
-      <section class="filters">
-        <input id="acarsFilter" type="search" placeholder="Zoek op vlucht, registratie of tekst" aria-label="Filter">
-        <label class="check"><input id="acarsEmpty" type="checkbox"> Ook berichten zonder tekst tonen</label>
-      </section>
-      <p id="acarsState" class="hint center"></p>
-      <ul id="acarsList" class="msg-list"></ul>
-      <footer>
-        <p class="hint">ACARS zijn korte tekstberichten tussen vliegtuigen en de grond: posities, brandstof, vertrek- en aankomsttijden, en berichten voor de cockpit. De app luistert tegelijk op 131,525, 131,725 en 131,825 MHz (AM). Staat hetzelfde vliegtuig op de kaart (via de vliegtuigontvanger), tik dan op ✈ om ernaartoe te gaan.</p>
       </footer>
     </div>
 
