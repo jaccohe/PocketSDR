@@ -360,3 +360,4 @@ footer { padding: 1rem; }
 .filters .check { display: flex; align-items: center; gap: .5rem; margin-top: .4rem; font-size: .9rem; color: var(--muted); }
 .filters .check input { width: auto; margin: 0; }
 .msg-head .chip-btn { padding: .1rem .5rem; font-size: .8rem; }
+.air-field { width: 100%; margin: .5rem 0 0; padding: .5rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); color: inherit; font-size: 1rem; }
