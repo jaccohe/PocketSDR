@@ -253,9 +253,14 @@
     <section id="airBox" class="air">
       <div class="air-head">
         <h2>🎧 Luchtvaartradio</h2>
-        <button id="airStop" class="secondary" hidden>■ Stop</button>
+        <span class="air-btns">
+          <button id="airScan" class="secondary">🔁 Scan</button>
+          <button id="airSkip" class="secondary" hidden>⏭ Overslaan</button>
+          <button id="airStop" class="secondary" hidden>■ Stop</button>
+        </span>
       </div>
       <p id="airNow" class="hint">Luister mee met de verkeerstoren (AM, 118–137 MHz). Kies een vliegveld en tik op een frequentie.</p>
+      <label class="check"><input id="airScanAtis" type="checkbox"> ATIS meenemen in de scan (praat altijd, dus de scan blijft erop hangen)</label>
       <label class="check"><input id="airHop" type="checkbox" checked> Vliegtuigen tussendoor bijwerken (de dongle springt in stiltes even naar 1090 MHz)</label>
       <select id="airField" class="air-field" aria-label="Vliegveld"></select>
       <ul id="airList" class="air-list"></ul>

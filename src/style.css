@@ -377,3 +377,7 @@ footer { padding: 1rem; }
 .target-list .acars-badge { color: var(--accent); margin-left: .3rem; font-size: .75rem; }
 #acarsCount { color: var(--muted); font-weight: normal; font-size: .85rem; }
 .target-info h4 { margin: .6rem 0 0; font-size: .9rem; }
+.air-btns { display: flex; gap: .35rem; }
+.air .check { display: block; }
+.air-head { flex-wrap: wrap; gap: .4rem; }
+.air-btns button { padding: .35rem .7rem; font-size: .85rem; white-space: nowrap; }

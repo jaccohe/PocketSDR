@@ -85,7 +85,10 @@ const air = {
   lastLoud: 0,
   lastHop: 0,
   onChange: null,
+  scanning: false, // going through the frequencies of an airfield
   listen: (f) => listenAir(f),
+  scan: (list) => scanAir(list),
+  skip: () => skipAir(),
   stop: () => stopAir(),
 };
 
@@ -350,7 +353,7 @@ function setStatus(text, isError = false) {
 function activity() {
   if (!radio?.isPlaying()) return null;
   if (job) return { text: JOBS[job].label, tab: JOBS[job].tab };
-  if (air.current) return { text: `Luchtvaart · ${air.current.name}`, tab: 'map' };
+  if (air.current) return { text: `Luchtvaart${air.scanning ? ' scan' : ''} · ${air.current.name}`, tab: 'map' };
   if (scanning) return { text: `Scanner · ${currentPlan().label}`, tab: 'scan' };
   if (sweeping) return { text: 'Band sweep', tab: 'sweep' };
   if (finding) return { text: 'Zenders zoeken', tab: 'rx' };
@@ -481,12 +484,14 @@ function endAir() {
   if (!air.current) return;
   air.current = null;
   air.talking = false;
+  air.scanning = false;
   air.onChange?.();
   updateNow();
 }
 
 async function listenAir(f) {
   if (air.hopping) return;
+  air.scanning = false;
   if (sweeping) await stopSweepAndWait();
   if (scanning) await stopScan();
   if (job) await stopJob(true);
@@ -517,6 +522,70 @@ async function listenAir(f) {
   updateNow();
 }
 
+// Airband scan: like the walkie-talkie scanner, but the tower frequencies are
+// too far apart for one view, so the dongle steps from one to the next. It
+// listens a moment on each; when the squelch opens it stays until the
+// conversation has been quiet for a few seconds.
+const AIR_DWELL = 500; // ms on a quiet channel
+const AIR_SETTLE = 300; // ms of audio after retuning that still belongs to the previous channel
+const AIR_HANG = 2500; // ms of silence before moving on
+const airScan = { list: [], index: 0, at: 0, busy: false, skipped: new Set() };
+
+async function scanAir(list) {
+  if (!list.length) return;
+  await listenAir(list[0]);
+  if (!air.current) return;
+  airScan.list = list;
+  airScan.index = 0;
+  airScan.at = Date.now();
+  airScan.skipped = new Set();
+  air.scanning = true;
+  air.onChange?.();
+  updateNow();
+}
+
+/** While scanning: leave this channel (and skip it for the rest of the scan). */
+function skipAir() {
+  if (!air.scanning || !air.current) return;
+  airScan.skipped.add(air.current.hz);
+  if (airScan.skipped.size >= airScan.list.length) airScan.skipped.clear();
+  airStep();
+}
+
+async function airStep() {
+  const n = airScan.list.length;
+  let i = airScan.index;
+  for (let k = 0; k < n; k++) {
+    i = (i + 1) % n;
+    if (!airScan.skipped.has(airScan.list[i].hz)) break;
+  }
+  airScan.index = i;
+  const f = airScan.list[i];
+  airScan.busy = true;
+  try {
+    air.current = f;
+    air.talking = false;
+    air.lastLoud = 0;
+    settings.frequency = f.hz;
+    scope.setCenter(f.hz, SAMPLE_RATE);
+    await radio.setFrequency(f.hz);
+  } finally {
+    airScan.at = Date.now();
+    airScan.busy = false;
+  }
+  air.onChange?.();
+  updateNow();
+}
+
+setInterval(() => {
+  if (!air.scanning || !air.current || air.hopping || airScan.busy || !radio?.isPlaying()) return;
+  const now = Date.now();
+  if (air.lastLoud > airScan.at + AIR_SETTLE) {
+    if (now - air.lastLoud < AIR_HANG) return; // someone is talking: stay
+  } else if (now - airScan.at < AIR_DWELL) return;
+  airStep();
+}, 100);
+
 async function stopAir() {
   if (!air.current) return;
   endAir();
@@ -541,6 +610,7 @@ async function airHop() {
     adsb.stop();
     air.hopping = false;
     air.lastHop = Date.now();
+    airScan.at = Date.now();
     air.onChange?.();
   }
 }
@@ -548,7 +618,8 @@ async function airHop() {
 setInterval(() => {
   if (!air.current || air.hopping) return;
   const now = Date.now();
-  const talking = now - air.lastLoud < 1500;
+  // While scanning, audio just after retuning still belongs to the previous channel.
+  const talking = now - air.lastLoud < 1500 && !(air.scanning && air.lastLoud <= airScan.at + AIR_SETTLE);
   if (talking !== air.talking) {
     air.talking = talking;
     air.onChange?.();
