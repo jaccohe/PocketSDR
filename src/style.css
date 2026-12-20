@@ -347,6 +347,8 @@ footer { padding: 1rem; }
 .air-list button.busy { border-color: var(--ok); }
 .air-list small { display: block; color: var(--muted); font-size: .75rem; }
 .air-custom { display: flex; gap: .4rem; }
+.marine-scan { width: 100%; margin-top: .4rem; }
+.marine-scan.active { border-color: var(--accent); }
 .air-custom input { flex: 1; min-width: 0; padding: .5rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); color: inherit; }
 .aprs-sym { display: block; font-size: 20px; line-height: 24px; text-align: center; filter: drop-shadow(0 0 2px rgba(0,0,0,.9)); }
 .dab-slide { display: block; width: 100%; max-width: 320px; aspect-ratio: 4 / 3; object-fit: cover; margin: 0 auto .7rem; border-radius: .6rem; background: var(--line); }

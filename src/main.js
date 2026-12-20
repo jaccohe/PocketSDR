@@ -24,11 +24,13 @@ import { IsmReceiver, ismDemo, ISM_CENTER, ISM_RATE } from './ism.js';
 import { tpmsDemo } from './tpms.js';
 import { AcarsReceiver, acarsDemo, ACARS_CENTER, ACARS_RATE } from './acars.js';
 import { SondeReceiver, sondeDemo, SONDE_HOPS, SONDE_RATE } from './sonde.js';
+import { MARINE_RATE, MARINE_FFT, SHORE_CENTER, SHIP_CENTER, centerOf, marinePlan, channelLabel } from './marine.js';
 import { bindRecordings } from './ui/recordings.js';
 import { bindMapTab } from './ui/map-tab.js';
 import { bindAlertsTab } from './ui/alerts-tab.js';
 import { bindDab } from './ui/dab.js';
 import { bindAir } from './ui/air.js';
+import { bindMarine } from './ui/marine.js';
 import { DabReceiver } from './dab/receiver.js';
 import { dabWaterfallDemo } from './dab/demo.js';
 import { DAB_RATE } from './dab/tables.js';
@@ -44,6 +46,7 @@ let demodulator = null;
 let spectrum = null;
 let sweeper = null;
 const scanner = new ChannelScanner();
+const marineScanner = new ChannelScanner(); // channel levels for the marifoon on the map tab
 const voicePlayer = new VoicePlayer();
 let ambe = null; // AMBE+2 voice decoder, loaded the first time it is needed
 let ambeLoading = null;
@@ -128,7 +131,10 @@ function demoSignal() {
     modulateAM(132_500_000, 0.12, tone(400, 0.5)),
     modulateFM(145_500_000, 2_500, 0.2, tone(800, 0.5)),
     modulateFM(145_712_500, 2_500, 0.06, tone(900, 0.5)),
-    modulateFM(156_800_000, 2_500, 0.1, tone(650, 0.5)),
+    // Marifoon: channel 16 and 10 (ship side) and the Kustwacht on 23 (coast side, next to AIS).
+    talk(16, 4, 2, modulateFM(156_800_000, 4_000, 0.1, voice(650))),
+    talk(19, 5, 9, modulateFM(156_500_000, 4_000, 0.06, voice(560))),
+    talk(23, 7, 5, modulateFM(161_750_000, 4_000, 0.08, voice(700))),
     modulateFM(868_300_000, 20_000, 0.07, tone(3000, 0.5)),
     modulateFM(935_200_000, 60_000, 0.05, tone(5000, 0.5)),
     adsbDemo(0.3), // aircraft (1090 MHz)
@@ -234,7 +240,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, dab, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(scanner, marineScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, dab, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -258,12 +264,14 @@ function onRadioEvent(e) {
     if (!sweeping && !scanning && !job) setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   } else if (d.type === 'stopped') {
     if (!air.hopping) endAir();
+    if (!marine.hopping) endMarine();
     setPlaying(false);
     stopSweep();
     endScan();
     endJob();
     setStatus(demo ? 'Demo gestopt' : 'Gestopt');
   } else if (d.type === 'error') {
+    endMarine();
     setPlaying(false);
     stopSweep();
     endScan();
@@ -351,6 +359,7 @@ function activity() {
   if (!radio?.isPlaying()) return null;
   if (job) return { text: JOBS[job].label, tab: JOBS[job].tab };
   if (air.current) return { text: `Luchtvaart · ${air.current.name}`, tab: 'map' };
+  if (marine.active) return { text: marineActivity(), tab: 'map' };
   if (scanning) return { text: `Scanner · ${currentPlan().label}`, tab: 'scan' };
   if (sweeping) return { text: 'Band sweep', tab: 'sweep' };
   if (finding) return { text: 'Zenders zoeken', tab: 'rx' };
@@ -383,6 +392,7 @@ function updateBusyNotes(a = activity()) {
 /** Points the dongle at a decoder's frequency. Stops whatever else was running. */
 async function startJob(id, center) {
   endAir();
+  endMarine();
   const j0 = JOBS[id];
   if (job === id) {
     if (center !== undefined && center !== j0.center) {
@@ -486,6 +496,7 @@ function endAir() {
 
 async function listenAir(f) {
   if (air.hopping) return;
+  endMarine();
   if (sweeping) await stopSweepAndWait();
   if (scanning) await stopScan();
   if (job) await stopJob(true);
@@ -575,6 +586,154 @@ setInterval(() => {
   startJob('sonde', hz);
 }, 1000);
 
+// ---------- Marifoon next to AIS (map tab, ships) ----------
+
+const marine = {
+  active: false,
+  win: null, // 'ship' or 'shore': which view the dongle is in (see marine.js)
+  plan: null, // scanner plan with the channels of that view
+  scan: false, // true: go to whichever channel is busy; false: stay on `pinned`
+  hopping: false,
+  lastLoud: 0,
+  lastHop: 0,
+  prevMode: null,
+  onChange: null,
+  /** The channel being heard (or the one the scan is on), or null. */
+  get current() {
+    if (!this.active || marineScanner.current === null) return null;
+    return this.plan.channels[marineScanner.current];
+  },
+  get talking() {
+    return this.active && !this.hopping && marineScanner.busy;
+  },
+  /** Listen to one channel, or scan `channels` when `pin` is null. */
+  listen: (win, channels, pin) => startMarine(win, channels, pin),
+  /** Stop the marifoon but keep receiving ships. */
+  stop: () => stopMarine(true),
+  /** Stop the dongle. */
+  off: () => stopMarine(false),
+};
+
+function marineActivity() {
+  const c = marine.current;
+  if (marine.hopping) return 'Schepen · 162 MHz (even)';
+  if (marine.scan) return c && marineScanner.busy ? `Schepen + marifoon · scan, ${channelLabel(c).toLowerCase()}` : 'Schepen + marifoon · scannen';
+  return `Schepen + marifoon · ${c ? channelLabel(c).toLowerCase() : ''}`;
+}
+
+async function startMarine(win, channels, pin) {
+  if (marine.hopping || !channels.length) return;
+  const center = centerOf(win);
+  // Already in this view with these channels: only the choice changes.
+  const same = marine.active && marine.win === win && marine.plan.channels.length === channels.length
+    && marine.plan.channels.every((c, i) => c.hz === channels[i].hz);
+  if (!same) {
+    endAir();
+    if (sweeping) await stopSweepAndWait();
+    if (scanning) await stopScan();
+    if (job) await stopJob(true);
+    if (recorder.recording) recorder.stop();
+    let ok = false;
+    try {
+      ok = await ensureRadioForSweep();
+    } catch (err) {
+      setStatus(describeError(err), true);
+    }
+    if (!ok) {
+      setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Radio.`, true);
+      return;
+    }
+    if (!marine.active) marine.prevMode = demodulator.getMode();
+    marine.active = true;
+    marine.win = win;
+    marine.plan = marinePlan(channels);
+    marine.lastHop = Date.now();
+    marine.lastLoud = 0;
+    demodulator.setVolume(0);
+    demodulator.setFrequencyOffset(0);
+    await setRateAndFrequency(MARINE_RATE, center);
+    // Marine FM: 5 kHz deviation in a 25 kHz channel. The scanner decides when
+    // someone talks, so the demodulator's own squelch stays open.
+    demodulator.setMode(modeParameters(getMode('NBFM')).setBandwidth(10_000).setSquelch(0).mode);
+    // AIS listens all the time; in the ship view it only hears something during a hop.
+    ais.start(SHORE_CENTER);
+    marineScanner.threshold = 8;
+    marineScanner.hangMs = 2500;
+    marineScanner.start(marine.plan, { center, fft: MARINE_FFT, rate: MARINE_RATE });
+    marineScanner.enabled = new Set(channels.map((_, i) => i));
+    setStatus(demo ? 'Demo: schepen en marifoon' : 'Ontvangen');
+  }
+  marine.scan = pin === null;
+  marineScanner.pin(pin);
+  onMarineChange();
+  onJobChange(); // the map tab's Start/Stop button
+}
+
+/** Forget the marifoon state and put the demodulator back (the radio may already have stopped). */
+function endMarine() {
+  if (!marine.active) return;
+  marine.active = false;
+  marineScanner.stop();
+  if (job !== 'ais') ais.stop();
+  if (demodulator) {
+    demodulator.setFrequencyOffset(0);
+    if (marine.prevMode) demodulator.setMode(marine.prevMode);
+    demodulator.setVolume(settings.volume / 100);
+  }
+  marine.onChange?.();
+  onJobChange();
+}
+
+async function stopMarine(keepShips) {
+  if (!marine.active || marine.hopping) return;
+  endMarine();
+  if (!radio?.isPlaying()) return;
+  if (keepShips) await startJob('ais');
+  else await radio.stop();
+}
+
+/** Point the demodulator at the channel and open the audio while someone talks. */
+function onMarineChange() {
+  if (!marine.active || !demodulator) return;
+  const c = marine.current;
+  if (c) demodulator.setFrequencyOffset(c.hz - centerOf(marine.win));
+  demodulator.setVolume(marine.talking ? settings.volume / 100 : 0);
+  marine.onChange?.();
+  updateNow();
+}
+marineScanner.onChange = onMarineChange;
+
+/** In a silence on a ship channel, look at AIS for a moment so the map stays up to date. */
+async function marineHop() {
+  marine.hopping = true;
+  demodulator.setVolume(0);
+  marine.onChange?.();
+  updateNow();
+  try {
+    await setRateAndFrequency(MARINE_RATE, SHORE_CENTER);
+    await new Promise((r) => setTimeout(r, 4000));
+    if (marine.active && radio?.isPlaying()) {
+      await setRateAndFrequency(MARINE_RATE, SHIP_CENTER);
+      // Let the tuner settle before the channel levels count again.
+      marineScanner.settleUntil = performance.now() + 300;
+    }
+  } finally {
+    marine.hopping = false;
+    marine.lastHop = Date.now();
+    onMarineChange();
+    marine.onChange?.();
+    updateNow();
+  }
+}
+
+setInterval(() => {
+  if (!marine.active || marine.hopping) return;
+  const now = Date.now();
+  if (marineScanner.busy) marine.lastLoud = now;
+  if (marine.win === 'ship' && settings.marineHop !== false && radio?.isPlaying()
+    && now - marine.lastLoud > 4000 && now - marine.lastHop > 20_000) marineHop();
+}, 500);
+
 function setJobLabel(id, label) {
   if (JOBS[id].label === label) return;
   JOBS[id].label = label;
@@ -583,6 +742,7 @@ function setJobLabel(id, label) {
 
 const app = {
   air,
+  marine,
   setJobLabel,
   dab,
   startJob,
@@ -720,6 +880,12 @@ async function tune(hz) {
     resetRds();
   }
   updateNow();
+  if (marine.active && !marine.hopping) {
+    // Tuning on the Radio tab ends the marifoon: back to the normal receiver.
+    endMarine();
+    if (radio?.isPlaying()) await setRateAndFrequency(SAMPLE_RATE, hz);
+    return;
+  }
   if (radio && !sweeping && !scanning && !job) await radio.setFrequency(hz);
 }
 
@@ -778,6 +944,7 @@ async function ensureRadioForSweep() {
 async function startSweep(range) {
   if (sweeping) return;
   endAir();
+  endMarine();
   if (scanning) await stopScan();
   if (job) await stopJob(true);
   if (recorder.recording) recorder.stop();
@@ -1088,6 +1255,7 @@ scanner.onChange = onScanChange;
 
 async function startScan() {
   endAir();
+  endMarine();
   if (scanning) return;
   if (sweeping) await stopSweepAndWait();
   if (job) await stopJob(true);
@@ -1377,6 +1545,7 @@ async function findStations() {
     findAbort = true;
     return;
   }
+  endMarine();
   if (sweeping) await stopSweepAndWait();
   if (scanning) await stopScan();
   if (job) await stopJob(true);
@@ -1739,6 +1908,7 @@ bindMapTab(app);
 bindAlertsTab(app);
 bindDab(app);
 bindAir(app);
+bindMarine(app);
 restoreUi();
 if (settings.tab && VIEW_IDS[settings.tab]) showTab(settings.tab);
 updateNow();
