@@ -306,6 +306,7 @@ function activity() {
   if (job) return { text: JOBS[job].label, tab: JOBS[job].tab };
   if (scanning) return { text: `Scanner · ${currentPlan().label}`, tab: 'scan' };
   if (sweeping) return { text: 'Band sweep', tab: 'sweep' };
+  if (finding) return { text: 'Zenders zoeken', tab: 'rx' };
   const ps = settings.mode === 'WBFM' && rds.state.ps.trim() ? ` · ${rds.state.ps.trim()}` : '';
   return { text: `${settings.mode === 'WBFM' ? 'FM' : settings.mode} ${formatMHz(settings.frequency).replace('.', ',')} MHz${ps}`, tab: 'rx' };
 }
@@ -1122,6 +1123,191 @@ function bindScanUi() {
   buildScanGrid();
 }
 
+// ---------- Station search (FM band) ----------
+
+let finding = false;
+let findAbort = false;
+let found = [];
+
+/** Strength of each 100 kHz FM channel from a sweep of the band, in dB above the noise. */
+async function measureFmBand() {
+  const start = 87.5e6;
+  const stop = 108e6;
+  const channels = [];
+  for (let hz = start; hz <= stop + 1; hz += 100_000) channels.push({ hz: Math.round(hz), db: -999 });
+  await setRateAndFrequency(SWEEP_RATE, settings.frequency);
+  await radio.setGain(settings.autoGain ? 30 : settings.gain);
+  const hops = Math.ceil((stop - start) / HOP_HZ);
+  for (let n = 0; n < hops && !findAbort; n++) {
+    const center = Math.round(start + HOP_HZ * (n + 0.5) - 50_000);
+    await radio.setFrequency(center);
+    const db = demo ? await demoHop(center) : await sweeper.capture(radio.getFrequency());
+    $('foundProgress').style.width = `${((n + 1) / hops) * 40}%`;
+    if (!db) continue;
+    const bin = SWEEP_RATE / db.length;
+    for (const c of channels) {
+      const off = (c.hz - center) / bin + db.length / 2;
+      if (off < db.length / 8 || off > (db.length * 7) / 8) continue;
+      // Average power over +-40 kHz around the channel.
+      let sum = 0;
+      let k = 0;
+      for (let i = Math.round(off - 40_000 / bin); i <= Math.round(off + 40_000 / bin); i++, k++) sum += 10 ** (db[i] / 10);
+      c.db = 10 * Math.log10(sum / k);
+    }
+  }
+  const sorted = channels.map((c) => c.db).filter((v) => v > -999).sort((a, b) => a - b);
+  const floor = sorted[Math.floor(sorted.length * 0.3)] ?? 0;
+  for (const c of channels) c.snr = c.db - floor;
+  return channels;
+}
+
+/** Channels that stand out and are the strongest within 150 kHz. */
+function pickStations(channels) {
+  return channels
+    .filter((c, i) => c.snr > 8 && [-1, 1].every((d) => !channels[i + d] || channels[i + d].db <= c.db))
+    .sort((a, b) => b.snr - a.snr)
+    .slice(0, 50)
+    .sort((a, b) => a.hz - b.hz);
+}
+
+/** Listens to a station briefly to read its name from RDS. */
+async function readStationName(hz) {
+  rds.reset();
+  rds.tunedTo = hz;
+  await radio.setFrequency(hz);
+  const t0 = performance.now();
+  while (!findAbort) {
+    await new Promise((r) => setTimeout(r, 100));
+    const t = performance.now() - t0;
+    if (rds.psComplete >= 1 && t > 600) break;
+    if (t > 1800 && rds.state.groups === 0) break; // no RDS
+    if (t > 4500) break;
+  }
+  const st = rds.state;
+  return { ps: st.ps.trim(), rt: st.rt, pty: st.pty, pi: st.pi };
+}
+
+async function findStations() {
+  if (finding) {
+    findAbort = true;
+    return;
+  }
+  if (sweeping) await stopSweepAndWait();
+  if (scanning) await stopScan();
+  if (job) await stopJob(true);
+  if (recorder.recording) recorder.stop();
+  let ok = false;
+  try {
+    ok = await ensureRadioForSweep();
+  } catch (err) {
+    setStatus(describeError(err), true);
+  }
+  if (!ok) {
+    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan.`, true);
+    return;
+  }
+  finding = true;
+  findAbort = false;
+  found = [];
+  applyMode('WBFM');
+  demodulator.setVolume(0);
+  updateFoundUi('De FM-band meten…');
+  try {
+    // Several hops at a wider rate: much faster than tuning every channel.
+    await radio.setOptions({ buffersPerSecond: 100 });
+    const stations = pickStations(await measureFmBand());
+    await radio.setOptions({});
+    await radio.setGain(settings.autoGain ? null : settings.gain);
+    await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
+    for (let i = 0; i < stations.length && !findAbort; i++) {
+      const c = stations[i];
+      updateFoundUi(`Zender ${i + 1} van ${stations.length}: ${formatMHz(c.hz).replace('.', ',')} MHz…`, 40 + (60 * i) / stations.length);
+      const info = await readStationName(c.hz);
+      found.push({ ...c, ...info });
+      renderFound();
+    }
+  } finally {
+    sweeper.cancel();
+    finding = false;
+    if (radio.isPlaying()) {
+      await radio.setOptions({});
+      await radio.setGain(settings.autoGain ? null : settings.gain);
+      await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
+      rds.reset();
+      rds.tunedTo = settings.frequency;
+      demodulator.setVolume(settings.volume / 100);
+    }
+    const n = found.length;
+    updateFoundUi(findAbort ? `Gestopt: ${n} zenders gevonden.` : n ? `${n} zenders gevonden. Tik om te luisteren.` : 'Geen zenders gevonden. Zit de antenne erin?', 100);
+  }
+}
+
+function updateFoundUi(text, pct = 0) {
+  $('foundBox').hidden = false;
+  $('foundState').textContent = text;
+  $('foundProgress').style.width = `${finding ? Math.max(pct, parseFloat($('foundProgress').style.width) || 0) : 0}%`;
+  $('findStations').textContent = finding ? '■ Stop zoeken' : '🔎 Zoek zenders';
+  $('findStations').classList.toggle('active', finding);
+  $('foundSave').hidden = finding || !found.length;
+  renderFound();
+}
+
+function renderFound() {
+  const ul = $('foundList');
+  ul.replaceChildren();
+  for (const f of found) {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.classList.toggle('current', !finding && f.hz === settings.frequency);
+    const fq = document.createElement('span');
+    fq.className = 'f';
+    fq.textContent = formatMHz(f.hz).replace(/0+$/, '').replace(/\.$/, '.0').replace('.', ',');
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = f.ps || 'Geen naam (geen RDS)';
+    if (f.pty) {
+      const small = document.createElement('small');
+      small.textContent = PTY_NAMES[f.pty];
+      n.append(small);
+    }
+    const bars = document.createElement('span');
+    bars.className = 'bars';
+    const level = Math.max(1, Math.min(5, Math.round(f.snr / 8)));
+    bars.textContent = '▮'.repeat(level) + '▯'.repeat(5 - level);
+    bars.title = `${f.snr.toFixed(0)} dB boven de ruis`;
+    if (presets.some((p) => p.frequency === f.hz)) {
+      const sv = document.createElement('span');
+      sv.className = 'saved';
+      sv.textContent = ' bewaard';
+      bars.append(sv);
+    }
+    b.append(fq, n, bars);
+    b.addEventListener('click', async () => {
+      if (finding) return;
+      applyMode('WBFM');
+      $('stepSize').value = '100000';
+      settings.step = 100000;
+      await tune(f.hz);
+      if (radio && !radio.isPlaying()) await radio.start();
+      renderFound();
+    });
+    li.append(b);
+    ul.append(li);
+  }
+}
+
+function saveFound() {
+  for (const f of found) {
+    if (presets.some((p) => p.frequency === f.hz)) continue;
+    presets.push({ name: f.ps || `${formatMHz(f.hz)} MHz`, frequency: f.hz, mode: 'WBFM' });
+  }
+  presets.sort((a, b) => a.frequency - b.frequency);
+  savePresets(presets);
+  renderPresets();
+  renderFound();
+  $('foundState').textContent = 'Bewaard bij je zenders.';
+}
+
 // ---------- Presets ----------
 
 function renderPresets() {
@@ -1251,6 +1437,12 @@ function bindUi() {
     saveSettings(settings);
   });
 
+  $('findStations').addEventListener('click', findStations);
+  $('foundSave').addEventListener('click', saveFound);
+  $('foundClose').addEventListener('click', () => {
+    if (finding) findAbort = true;
+    $('foundBox').hidden = true;
+  });
   $('addPreset').addEventListener('click', () => {
     const name = prompt('Naam voor deze zender?', `${formatMHz(settings.frequency)} MHz`);
     if (!name) return;

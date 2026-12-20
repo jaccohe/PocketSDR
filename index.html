@@ -94,7 +94,21 @@
   <section class="presets">
     <div class="presets-head">
       <h2>Zenders</h2>
-      <button id="addPreset" class="secondary">+ Bewaar huidige</button>
+      <span class="zoom-buttons">
+        <button id="findStations" class="secondary">🔎 Zoek zenders</button>
+        <button id="addPreset" class="secondary">+ Bewaar</button>
+      </span>
+    </div>
+    <div id="foundBox" class="found" hidden>
+      <div class="found-head">
+        <span id="foundState" class="hint"></span>
+        <span class="zoom-buttons">
+          <button id="foundSave" class="secondary" hidden>Alles bewaren</button>
+          <button id="foundClose" class="secondary" aria-label="Sluiten">✕</button>
+        </span>
+      </div>
+      <div class="progress"><div id="foundProgress"></div></div>
+      <ul id="foundList" class="found-list"></ul>
     </div>
     <ul id="presetList"></ul>
   </section>
