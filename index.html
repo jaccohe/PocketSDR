@@ -19,14 +19,16 @@
 
   <div id="rxView">
   <div class="seg" id="rxMode" role="tablist" aria-label="Soort radio">
-    <button data-mode="fm" class="on">FM / AM</button>
+    <button data-mode="fm" class="active">FM / AM</button>
     <button data-mode="dab">DAB+</button>
   </div>
 
   <section id="dabView" class="dab" hidden>
     <div class="dab-now">
+      <img id="dabSlide" class="dab-slide" alt="Afbeelding van de zender" hidden>
       <div id="dabLabel" class="dab-label">Geen zender gekozen</div>
       <div id="dabMeta" class="dab-meta">Zoek eerst naar DAB+-zenders.</div>
+      <div id="dabDls" class="dab-dls" hidden></div>
       <div class="dab-signal" title="Ontvangst"><div id="dabSignal"></div></div>
       <div id="dabState" class="hint"></div>
     </div>
@@ -65,7 +67,12 @@
     </div>
   </section>
 
-  <section class="scope">
+  <section class="scope" id="scopeBox">
+    <div class="scope-tools">
+      <span id="zoomInfo" class="zoom-info" hidden></span>
+      <button id="fullScreen" class="scope-btn" title="Waterval op volledig scherm" aria-label="Volledig scherm">⛶</button>
+    </div>
+    <div id="fsInfo" class="fs-info" hidden></div>
     <canvas id="spectrum"></canvas>
     <canvas id="waterfall"></canvas>
     <div id="scaleLabels" class="scale"></div>
@@ -228,6 +235,7 @@
     <div class="seg" role="tablist">
       <button id="segPlanes" class="active">✈ Vliegtuigen</button>
       <button id="segShips">🚢 Schepen</button>
+      <button id="segAprs">📡 APRS</button>
     </div>
     <section class="map-wrap">
       <div id="map"></div>
@@ -239,11 +247,25 @@
       <button id="mapStart" class="primary">▶ Start vliegtuigen</button>
     </section>
     <section id="mapInfo" class="target-info" hidden></section>
+    <section id="airBox" class="air">
+      <div class="air-head">
+        <h2>🎧 Luchtvaartradio</h2>
+        <button id="airStop" class="secondary" hidden>■ Stop</button>
+      </div>
+      <p id="airNow" class="hint">Luister mee met de verkeerstoren (AM, 118–137 MHz). Tik op een frequentie.</p>
+      <label class="check"><input id="airHop" type="checkbox" checked> Vliegtuigen tussendoor bijwerken (de dongle springt in stiltes even naar 1090 MHz)</label>
+      <ul id="airList" class="air-list"></ul>
+      <form id="airCustom" class="air-custom">
+        <input id="airFreq" type="text" inputmode="decimal" placeholder="Andere frequentie, bv. 122,480" aria-label="Frequentie in MHz">
+        <button class="secondary">Luister</button>
+      </form>
+    </section>
     <ul id="mapList" class="target-list"></ul>
     <footer>
       <p class="hint" id="mapHintPlanes">Vliegtuigen zenden op 1090 MHz (ADS-B) hun positie, hoogte, snelheid en vluchtnummer. Een korte antenne (ongeveer 7 cm per staafje) bij het raam werkt het best; buiten zie je ze vaak tot 200 km ver.</p>
       <p class="hint" id="mapHintShips" hidden>Schepen zenden op 162 MHz (AIS) hun naam, positie, koers en bestemming. Dat lukt in de buurt van rivieren, kanalen en de kust. Gebruik dezelfde antenne als voor de marifoon.</p>
-      <p class="hint">De kaart komt van OpenStreetMap en heeft internet nodig. Zonder dongle zie je demo-vliegtuigen en -schepen.</p>
+      <p class="hint" id="mapHintAprs" hidden>Radioamateurs zenden op 144,800 MHz (APRS) hun positie, met een symbool voor auto, fiets, huis of weerstation. Een antenne voor de 2-meterband (ongeveer 50 cm per staafje) werkt het best. Ontvangen mag iedereen.</p>
+      <p class="hint">De kaart komt van OpenStreetMap en heeft internet nodig. Zonder dongle zie je demo-vliegtuigen, -schepen en -radioamateurs.</p>
     </footer>
   </div>
 

@@ -2,6 +2,7 @@
 // (public/dab/demo-aac.bin, AAC frames). Used by the worker in demo mode, and
 // a looped frame gives the demo waterfall something DAB-shaped to show.
 import { DabModulator, buildSuperframe } from './modulator.js';
+import { PadEncoder } from './pad.js';
 
 export const DEMO_CHANNEL = '12C';
 export const DEMO_HZ = 227_360_000;
@@ -16,18 +17,37 @@ function parseAus(bin) {
   return aus;
 }
 
-function service(sid, label, pty, subch, start, aus, offset) {
+// What the demo services "play": shown as the dynamic label, with a cover slide.
+export const DEMO_SONGS = {
+  0x8f11: [['The Pockets', 'Radiogolven'], ['Nora Vos', 'Zomer in de stad'], ['Kleine Antenne', 'Kanaal 12C']],
+  0x8f12: [['Jazzkwartet Utrecht', 'Blauwe Maan'], ['Ella Brandt Trio', 'Nachtbus'], ['Sax & Zo', 'Regen op de gracht']],
+  0x8f13: [['Demo Symfonieorkest', 'Symfonie nr. 1, deel 2'], ['Strijkkwartet Oost', 'Adagio in G'], ['Pianoduo Noord', 'Wals voor twee']],
+};
+const SONG_FRAMES = 250; // super frames per song: 30 s
+
+function service(sid, label, pty, subch, start, aus, offset, makeSlide) {
   // EEP 3-A, 84 CU: 112 kbit/s.
   let pos = offset;
   let queue = [];
+  let frames = 0;
+  let song = -1;
+  const songs = DEMO_SONGS[sid] ?? [];
+  const pad = new PadEncoder();
   return {
-    sid, label, pty, subch, start, size: 84, level: 2,
+    sid, label, pty, subch, start, size: 84, level: 2, pad,
     nextFrame() {
       if (!queue.length) {
+        const k = songs.length ? Math.floor(frames++ / SONG_FRAMES) % songs.length : -1;
+        if (k !== song && k >= 0) {
+          song = k;
+          const [artist, title] = songs[k];
+          pad.setText(`Nu: ${artist} – ${title} · ${label}`);
+          makeSlide?.({ sid, label, artist, title, k }).then((img) => img && song === k && pad.setSlide(img.bytes, img.mime, img.name));
+        }
         const six = [];
         let total = 0;
         for (let i = 0; i < 6; i++) {
-          const au = aus.length ? aus[pos++ % aus.length] : new Uint8Array(4);
+          const au = pad.wrap(aus.length ? aus[pos++ % aus.length] : new Uint8Array(4));
           six.push(au);
           total += au.length + 2;
         }
@@ -41,22 +61,22 @@ function service(sid, label, pty, subch, start, aus, offset) {
   };
 }
 
-export function demoEnsemble(aacBytes) {
+export function demoEnsemble(aacBytes, makeSlide) {
   const aus = aacBytes ? parseAus(aacBytes) : [];
   return {
     eid: 0x8f01,
     label: 'PocketSDR Demo',
     services: [
-      service(0x8f11, 'Demo Pop', 10, 1, 0, aus, 0),
-      service(0x8f12, 'Demo Jazz', 24, 2, 84, aus, 150),
-      service(0x8f13, 'Demo Klassiek', 14, 3, 168, aus, 260),
+      service(0x8f11, 'Demo Pop', 10, 1, 0, aus, 0, makeSlide),
+      service(0x8f12, 'Demo Jazz', 24, 2, 84, aus, 150, makeSlide),
+      service(0x8f13, 'Demo Klassiek', 14, 3, 168, aus, 260, makeSlide),
     ],
   };
 }
 
 export class DemoTransmitter {
-  constructor(aacBytes) {
-    this.mod = new DabModulator(demoEnsemble(aacBytes));
+  constructor(aacBytes, makeSlide) {
+    this.mod = new DabModulator(demoEnsemble(aacBytes, makeSlide));
     this.noise = 0.02;
   }
 

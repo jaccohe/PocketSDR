@@ -17,12 +17,14 @@ import { dmrDemo } from './digital/demo.js';
 import { Recorder, TapPlayer } from './recorder.js';
 import { AdsbReceiver, adsbDemo, ADSB_FREQ, ADSB_RATE } from './adsb.js';
 import { AisReceiver, aisDemo, AIS_CENTER, AIS_RATE } from './ais.js';
+import { AprsReceiver, aprsDemo, APRS_CENTER, APRS_RATE } from './aprs.js';
 import { P2000Receiver, p2000Demo, P2000_CENTER, P2000_RATE } from './flex.js';
 import { IsmReceiver, ismDemo, ISM_CENTER, ISM_RATE } from './ism.js';
 import { bindRecordings } from './ui/recordings.js';
 import { bindMapTab } from './ui/map-tab.js';
 import { bindAlertsTab } from './ui/alerts-tab.js';
 import { bindDab } from './ui/dab.js';
+import { bindAir } from './ui/air.js';
 import { DabReceiver } from './dab/receiver.js';
 import { dabWaterfallDemo } from './dab/demo.js';
 import { DAB_RATE } from './dab/tables.js';
@@ -49,6 +51,7 @@ const digital = new DigitalReceiver({
 // Data decoders. Each listens to one frequency, so only one runs at a time.
 const adsb = new AdsbReceiver();
 const ais = new AisReceiver();
+const aprs = new AprsReceiver();
 const p2000 = new P2000Receiver();
 const ism = new IsmReceiver();
 const dab = new DabReceiver();
@@ -57,10 +60,22 @@ const JOBS = {
   dab: { rx: dab, rate: DAB_RATE, center: 0, label: 'DAB+', tab: 'rx' },
   adsb: { rx: adsb, rate: ADSB_RATE, center: ADSB_FREQ, label: 'Vliegtuigen · 1090 MHz', tab: 'map' },
   ais: { rx: ais, rate: AIS_RATE, center: AIS_CENTER, label: 'Schepen · 162 MHz', tab: 'map' },
+  aprs: { rx: aprs, rate: APRS_RATE, center: APRS_CENTER, label: 'APRS · 144,800 MHz', tab: 'map' },
   p2000: { rx: p2000, rate: P2000_RATE, center: P2000_CENTER, label: 'P2000 · 169,65 MHz', tab: 'alerts' },
   ism: { rx: ism, rate: ISM_RATE, center: ISM_CENTER, label: '433 MHz-apparaten', tab: 'alerts' },
 };
 let job = null; // id of the running decoder, or null
+const air = {
+  current: null, // { hz, name }
+  talking: false,
+  hopping: false,
+  lastLoud: 0,
+  lastHop: 0,
+  onChange: null,
+  listen: (f) => listenAir(f),
+  stop: () => stopAir(),
+};
+
 let restarting = false; // radio briefly stopped to change the demo's sample rate
 const recorder = new Recorder();
 let tapPlayer = null;
@@ -91,6 +106,10 @@ function demoSignal() {
     talk(13, 4, 2, modulateFM(446_006_250, 2_500, 0.08, voice(750))), // PMR 1
     talk(21, 6, 9, modulateFM(446_093_750, 2_500, 0.05, voice(680))), // PMR 8
     dmrDemo(446_031_250, 0.06, 11, 5), // PMR 3: a DMR446 portable (silent voice frames)
+    // Airband: a tower and approach that talk now and then.
+    talk(9, 3, 0, modulateAM(119_225_000, 0.15, voice(520))), // Schiphol Toren
+    talk(11, 4, 5, modulateAM(119_050_000, 0.08, voice(610))), // Schiphol Approach
+    modulateAM(132_975_000, 0.1, voice(480)), // ATIS speaks all the time
     modulateAM(118_100_000, 0.2, tone(500, 0.5)),
     modulateAM(124_350_000, 0.08, tone(700, 0.5)),
     modulateAM(132_500_000, 0.12, tone(400, 0.5)),
@@ -101,6 +120,7 @@ function demoSignal() {
     modulateFM(935_200_000, 60_000, 0.05, tone(5000, 0.5)),
     adsbDemo(0.3), // aircraft (1090 MHz)
     aisDemo(0.08), // ships (161.975 / 162.025 MHz)
+    aprsDemo(0.1), // radio amateurs (144.800 MHz)
     p2000Demo(0.1), // P2000 pager messages (169.650 MHz)
     ismDemo(0.2), // 433 MHz thermometers and a doorbell
     dabWaterfallDemo(0.3), // a DAB+ ensemble on channel 12C (the audio itself is simulated in the DAB worker)
@@ -197,7 +217,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, adsb, ais, p2000, ism, dab, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, adsb, ais, aprs, p2000, ism, dab, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -220,6 +240,7 @@ function onRadioEvent(e) {
     setPlaying(true);
     if (!sweeping && !scanning && !job) setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   } else if (d.type === 'stopped') {
+    if (!air.hopping) endAir();
     setPlaying(false);
     stopSweep();
     endScan();
@@ -312,6 +333,7 @@ function setStatus(text, isError = false) {
 function activity() {
   if (!radio?.isPlaying()) return null;
   if (job) return { text: JOBS[job].label, tab: JOBS[job].tab };
+  if (air.current) return { text: `Luchtvaart · ${air.current.name}`, tab: 'map' };
   if (scanning) return { text: `Scanner · ${currentPlan().label}`, tab: 'scan' };
   if (sweeping) return { text: 'Band sweep', tab: 'sweep' };
   if (finding) return { text: 'Zenders zoeken', tab: 'rx' };
@@ -343,6 +365,7 @@ function updateBusyNotes(a = activity()) {
 
 /** Points the dongle at a decoder's frequency. Stops whatever else was running. */
 async function startJob(id, center) {
+  endAir();
   const j0 = JOBS[id];
   if (job === id) {
     if (center !== undefined && center !== j0.center) {
@@ -427,6 +450,88 @@ function onJobChange() {
   for (const f of jobListeners) f(job);
 }
 
+// ---------- Airband (listening on the map tab) ----------
+
+
+function endAir() {
+  if (!air.current) return;
+  air.current = null;
+  air.talking = false;
+  air.onChange?.();
+  updateNow();
+}
+
+async function listenAir(f) {
+  if (air.hopping) return;
+  if (sweeping) await stopSweepAndWait();
+  if (scanning) await stopScan();
+  if (job) await stopJob(true);
+  let ok = false;
+  try {
+    ok = await ensureRadioForSweep();
+  } catch (err) {
+    setStatus(describeError(err), true);
+  }
+  if (!ok) {
+    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Radio.`, true);
+    return;
+  }
+  // Towers are silent most of the time: without squelch you'd hear only hiss.
+  if (!settings.squelch) {
+    settings.squelch = 3;
+    $('squelch').value = '3';
+    $('squelchOut').textContent = '3';
+  }
+  air.current = f;
+  air.lastHop = Date.now();
+  air.lastLoud = 0;
+  applyMode('AM');
+  await tune(f.hz);
+  demodulator.setVolume(settings.volume / 100);
+  setStatus(demo ? 'Demo: luchtvaartradio' : 'Ontvangen');
+  air.onChange?.();
+  updateNow();
+}
+
+async function stopAir() {
+  if (!air.current) return;
+  endAir();
+  if (radio?.isPlaying() && !air.hopping) await radio.stop();
+}
+
+/** In a silence, look at 1090 MHz for a moment so the map stays up to date. */
+async function airHop() {
+  air.hopping = true;
+  air.onChange?.();
+  try {
+    demodulator.setVolume(0);
+    adsb.start();
+    await setRateAndFrequency(ADSB_RATE, ADSB_FREQ);
+    await new Promise((r) => setTimeout(r, 2500));
+    adsb.stop();
+    if (air.current && radio?.isPlaying()) {
+      await setRateAndFrequency(SAMPLE_RATE, air.current.hz);
+      demodulator.setVolume(settings.volume / 100);
+    }
+  } finally {
+    adsb.stop();
+    air.hopping = false;
+    air.lastHop = Date.now();
+    air.onChange?.();
+  }
+}
+
+setInterval(() => {
+  if (!air.current || air.hopping) return;
+  const now = Date.now();
+  const talking = now - air.lastLoud < 1500;
+  if (talking !== air.talking) {
+    air.talking = talking;
+    air.onChange?.();
+  }
+  if (settings.airHop !== false && radio?.isPlaying() && now - air.lastLoud > 4000 && now - air.lastHop > 25000) airHop();
+}, 500);
+
 function setJobLabel(id, label) {
   if (JOBS[id].label === label) return;
   JOBS[id].label = label;
@@ -434,6 +539,7 @@ function setJobLabel(id, label) {
 }
 
 const app = {
+  air,
   setJobLabel,
   dab,
   startJob,
@@ -450,6 +556,7 @@ const app = {
   setStatus,
   adsb,
   ais,
+  aprs,
   p2000,
   ism,
   recorder,
@@ -459,6 +566,11 @@ const app = {
 
 /** Audio from the demodulator, before the volume control. */
 function onAudio(left, right, rate) {
+  if (air.current) {
+    let peak = 0;
+    for (let i = 0; i < left.length; i += 8) peak = Math.max(peak, Math.abs(left[i]));
+    if (peak > 0.02) air.lastLoud = Date.now();
+  }
   if (!recorder.recording) return;
   // The scanner only records while someone talks (and not over digital voice).
   if (scanning && (!scanner.busy || digitalCall)) return;
@@ -555,6 +667,7 @@ async function tune(hz) {
   $('freq').value = formatMHz(hz);
   saveSettings(settings);
   scope.setCenter(hz, SAMPLE_RATE);
+  fullInfo();
   renderPresets();
   if (hz !== rds.tunedTo) {
     rds.tunedTo = hz;
@@ -618,6 +731,7 @@ async function ensureRadioForSweep() {
 
 async function startSweep(range) {
   if (sweeping) return;
+  endAir();
   if (scanning) await stopScan();
   if (job) await stopJob(true);
   if (recorder.recording) recorder.stop();
@@ -927,6 +1041,7 @@ function updateScanDigital() {
 scanner.onChange = onScanChange;
 
 async function startScan() {
+  endAir();
   if (scanning) return;
   if (sweeping) await stopSweepAndWait();
   if (job) await stopJob(true);
@@ -1372,7 +1487,45 @@ function renderPresets() {
 
 // ---------- UI wiring ----------
 
+// ---------- Full-screen waterfall ----------
+
+function fullInfo() {
+  if (!$('scopeBox').classList.contains('full')) return;
+  const mode = settings.mode === 'WBFM' ? 'FM' : settings.mode;
+  $('fsInfo').textContent = `${formatMHz(settings.frequency).replace('.', ',')} MHz · ${mode}`;
+}
+
+async function setFull(on) {
+  const box = $('scopeBox');
+  if (on === box.classList.contains('full')) return;
+  box.classList.toggle('full', on);
+  $('fullScreen').textContent = on ? '✕' : '⛶';
+  $('fullScreen').title = on ? 'Terug' : 'Waterval op volledig scherm';
+  $('fsInfo').hidden = !on;
+  fullInfo();
+  if (on) {
+    try {
+      await box.requestFullscreen?.({ navigationUI: 'hide' });
+      await screen.orientation?.lock?.('landscape');
+    } catch {
+      /* Not allowed here (desktop, iPhone): the fixed overlay still fills the window. */
+    }
+  } else {
+    screen.orientation?.unlock?.();
+    if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+  }
+  requestAnimationFrame(() => scope.resize());
+}
+
 function bindUi() {
+  $('fullScreen').addEventListener('click', () => setFull(!$('scopeBox').classList.contains('full')));
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) setFull(false);
+  });
+  scope.onZoom = (span) => {
+    $('zoomInfo').hidden = span >= 0.999;
+    $('zoomInfo').textContent = `zoom ×${(1 / span).toFixed(1)}`;
+  };
   $('play').addEventListener('click', startStop);
   $('demo').addEventListener('click', startDemo);
   $('record').addEventListener('click', toggleRecord);
@@ -1539,6 +1692,7 @@ bindRecordings(app);
 bindMapTab(app);
 bindAlertsTab(app);
 bindDab(app);
+bindAir(app);
 restoreUi();
 if (settings.tab && VIEW_IDS[settings.tab]) showTab(settings.tab);
 updateNow();

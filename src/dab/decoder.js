@@ -4,12 +4,13 @@ import { OfdmDemod } from './ofdm.js';
 import { FicDecoder, Ensemble } from './fic.js';
 import { SubchannelDecoder } from './msc.js';
 import { SuperframeDecoder } from './superframe.js';
+import { PadDecoder } from './pad.js';
 import { BITS_PER_SYMBOL, CIF_BITS, CU_BITS, CIF_SYMBOLS, FIC_SYMBOLS } from './tables.js';
 
 const MSC_FIRST = FIC_SYMBOLS + 1; // data symbol index of the first MSC symbol
 
 export class DabDecoder {
-  constructor({ onEnsemble = () => {}, onAu = () => {}, onStatus = () => {} } = {}) {
+  constructor({ onEnsemble = () => {}, onAu = () => {}, onStatus = () => {}, onDls = () => {}, onSlide = () => {} } = {}) {
     this.onEnsemble = onEnsemble;
     this.onAu = onAu;
     this.onStatus = onStatus;
@@ -22,7 +23,12 @@ export class DabDecoder {
     this.wasSynced = false;
     this.channel = null;
     this.mscSoft = null;
-    this.superframe = new SuperframeDecoder((au, cfg) => this.onAu(au, cfg));
+    // "Now playing" text and slideshow images ride along in the access units.
+    this.pad = new PadDecoder({ onDls, onSlide });
+    this.superframe = new SuperframeDecoder((au, cfg) => {
+      this.pad.au(au);
+      this.onAu(au, cfg);
+    });
     this.lastStatus = 0;
     this.framesSinceFicOk = 0;
     this.selectSymbols();
@@ -61,6 +67,9 @@ export class DabDecoder {
     const sub = subch !== null ? this.ensemble.subchannels.get(subch) : null;
     this.channel = sub?.plan ? new SubchannelDecoder(sub) : null;
     this.superframe.reset();
+    this.pad.reset();
+    this.pad.onDls('');
+    this.pad.onSlide(null);
     this.selectSymbols();
   }
 
