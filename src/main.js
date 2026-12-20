@@ -1,4 +1,6 @@
+import { rds, PTY_NAMES, stationGroups, rdsSignal } from './rds.js';
 import { Demodulator } from '@jtarrio/signals/demod/demodulator.js';
+import { AudioPlayer } from '@jtarrio/signals/players/audioplayer.js';
 import { getMode, modeParameters } from '@jtarrio/signals/demod/modes.js';
 import { Spectrum } from '@jtarrio/signals/demod/spectrum.js';
 import { CompositeReceiver } from '@jtarrio/signals/radio/sample_receiver.js';
@@ -12,6 +14,14 @@ import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.
 import { DigitalReceiver, VoicePlayer } from './digital/receiver.js';
 import { AmbeDecoder } from './digital/ambe.js';
 import { dmrDemo } from './digital/demo.js';
+import { Recorder, TapPlayer } from './recorder.js';
+import { AdsbReceiver, adsbDemo, ADSB_FREQ, ADSB_RATE } from './adsb.js';
+import { AisReceiver, aisDemo, AIS_CENTER, AIS_RATE } from './ais.js';
+import { P2000Receiver, p2000Demo, P2000_CENTER, P2000_RATE } from './flex.js';
+import { IsmReceiver, ismDemo, ISM_CENTER, ISM_RATE } from './ism.js';
+import { bindRecordings } from './ui/recordings.js';
+import { bindMapTab } from './ui/map-tab.js';
+import { bindAlertsTab } from './ui/alerts-tab.js';
 
 const $ = (id) => document.getElementById(id);
 const SAMPLE_RATE = 1_024_000;
@@ -32,6 +42,21 @@ const digital = new DigitalReceiver({
   onEnd: () => onDigitalCall(null),
   onVoice: (frames, call) => playDigitalVoice(frames, call),
 });
+// Data decoders. Each listens to one frequency, so only one runs at a time.
+const adsb = new AdsbReceiver();
+const ais = new AisReceiver();
+const p2000 = new P2000Receiver();
+const ism = new IsmReceiver();
+const JOBS = {
+  adsb: { rx: adsb, rate: ADSB_RATE, center: ADSB_FREQ, label: 'Vliegtuigen · 1090 MHz', tab: 'map' },
+  ais: { rx: ais, rate: AIS_RATE, center: AIS_CENTER, label: 'Schepen · 162 MHz', tab: 'map' },
+  p2000: { rx: p2000, rate: P2000_RATE, center: P2000_CENTER, label: 'P2000 · 169,65 MHz', tab: 'alerts' },
+  ism: { rx: ism, rate: ISM_RATE, center: ISM_CENTER, label: '433 MHz-apparaten', tab: 'alerts' },
+};
+let job = null; // id of the running decoder, or null
+let restarting = false; // radio briefly stopped to change the demo's sample rate
+const recorder = new Recorder();
+let tapPlayer = null;
 let demo = false;
 let wakeLock = null;
 const knownModes = {};
@@ -45,7 +70,10 @@ function demoSignal() {
   // Spread over the whole range so the band sweep has something to find.
   const fm = [88.5, 90.4, 92.6, 94.8, 96.1, 98.9, 101.2, 103.7, 105.3, 107.5];
   return mix(
-    modulateFM(100_000_000, 75_000, 0.25, wbfmSignal(tone(1000, 0.4), tone(600, 0.4))),
+    modulateFM(100_000_000, 75_000, 0.25, sum(
+      wbfmSignal(tone(1000, 0.4), tone(600, 0.4)),
+      rdsSignal(stationGroups(0x8f01, 'DEMO FM', 'PocketSDR demo: zendernaam en nummer via RDS', 10)),
+    )),
     modulateFM(100_400_000, 75_000, 0.1, wbfmSignal(tone(300, 0.5))),
     ...fm.map((mhz, i) => modulateFM(mhz * 1e6, 75_000, 0.05 + (i % 4) * 0.05, wbfmSignal(tone(300 + i * 70, 0.5)))),
     // 27 MC and PMR446 stations that talk on and off, for the scanner.
@@ -62,10 +90,12 @@ function demoSignal() {
     modulateFM(145_500_000, 2_500, 0.2, tone(800, 0.5)),
     modulateFM(145_712_500, 2_500, 0.06, tone(900, 0.5)),
     modulateFM(156_800_000, 2_500, 0.1, tone(650, 0.5)),
-    modulateFM(433_920_000, 10_000, 0.15, tone(2000, 0.5)),
     modulateFM(868_300_000, 20_000, 0.07, tone(3000, 0.5)),
     modulateFM(935_200_000, 60_000, 0.05, tone(5000, 0.5)),
-    modulateFM(1_090_000_000, 300_000, 0.04, tone(20000, 0.5)),
+    adsbDemo(0.3), // aircraft (1090 MHz)
+    aisDemo(0.08), // ships (161.975 / 162.025 MHz)
+    p2000Demo(0.1), // P2000 pager messages (169.650 MHz)
+    ismDemo(0.2), // 433 MHz thermometers and a doorbell
     noise(0.02),
   );
 }
@@ -139,12 +169,27 @@ async function buildRadio(useDemo) {
     await radio.stop();
   }
   demo = useDemo;
-  demodulator = new Demodulator();
+  // The player is wrapped so we can record what it plays.
+  tapPlayer = new TapPlayer(new AudioPlayer());
+  tapPlayer.tap = onAudio;
+  demodulator = new Demodulator({ player: tapPlayer });
   spectrum = new Spectrum(FFT_SIZE);
   sweeper = new Sweeper();
   const provider = useDemo ? new RtlProvider(new FakeRtlDeviceProvider(demoSignal())) : new RtlProvider();
-  // The scanner goes first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, demodulator, spectrum, sweeper));
+  // While a decoder runs, the demodulator and spectrum rest (they'd only cost battery).
+  const listen = {
+    setSampleRate(rate) {
+      demodulator.setSampleRate(rate);
+      spectrum.setSampleRate(rate);
+    },
+    receiveSamples(block) {
+      if (job) return;
+      demodulator.receiveSamples(block);
+      spectrum.receiveSamples(block);
+    },
+  };
+  // The scanner and decoders go first: the demodulator works on the samples in place.
+  radio = new Radio(provider, CompositeReceiver.of(scanner, digital, adsb, ais, p2000, ism, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -162,22 +207,25 @@ async function buildRadio(useDemo) {
 
 function onRadioEvent(e) {
   const d = e.detail;
+  if (restarting) return;
   if (d.type === 'started') {
     setPlaying(true);
-    if (!sweeping && !scanning) setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
+    if (!sweeping && !scanning && !job) setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   } else if (d.type === 'stopped') {
     setPlaying(false);
     stopSweep();
     endScan();
+    endJob();
     setStatus(demo ? 'Demo gestopt' : 'Gestopt');
   } else if (d.type === 'error') {
     setPlaying(false);
     stopSweep();
     endScan();
+    endJob();
     setStatus(describeError(d.exception), true);
     console.error(d.exception);
   } else if (d.type === 'directSampling') {
-    if (!sweeping && !scanning) setStatus(d.active ? 'Direct sampling (HF) actief' : 'Ontvangen');
+    if (!sweeping && !scanning && !job) setStatus(d.active ? 'Direct sampling (HF) actief' : 'Ontvangen');
   }
 }
 
@@ -195,6 +243,7 @@ async function startStop() {
   try {
     if (sweeping) await stopSweepAndWait();
     if (scanning) await stopScan();
+    if (job) await stopJob(true);
     if (radio && radio.isPlaying()) {
       await radio.stop();
       return;
@@ -218,6 +267,7 @@ async function startDemo() {
   try {
     if (sweeping) await stopSweepAndWait();
     if (scanning) await stopScan();
+    if (job) await stopJob(true);
     if (radio && radio.isPlaying() && demo) {
       await radio.stop();
       return;
@@ -235,13 +285,220 @@ function setPlaying(playing) {
   $('demo').textContent = playing && demo ? '■ Stop demo' : 'Demo';
   $('play').classList.toggle('active', playing && !demo);
   if (playing) requestWakeLock();
-  else releaseWakeLock();
+  else {
+    releaseWakeLock();
+    if (recorder.recording) recorder.stop();
+  }
+  updateRecordUi();
+  updateNow();
 }
 
 function setStatus(text, isError = false) {
   const el = $('status');
   el.textContent = text;
   el.classList.toggle('error', isError);
+  updateNow();
+}
+
+/** What the dongle is doing now: the chip in the header, and a dot on that tab. */
+function activity() {
+  if (!radio?.isPlaying()) return null;
+  if (job) return { text: JOBS[job].label, tab: JOBS[job].tab };
+  if (scanning) return { text: `Scanner · ${currentPlan().label}`, tab: 'scan' };
+  if (sweeping) return { text: 'Band sweep', tab: 'sweep' };
+  const ps = settings.mode === 'WBFM' && rds.state.ps.trim() ? ` · ${rds.state.ps.trim()}` : '';
+  return { text: `${settings.mode === 'WBFM' ? 'FM' : settings.mode} ${formatMHz(settings.frequency).replace('.', ',')} MHz${ps}`, tab: 'rx' };
+}
+
+function updateNow() {
+  const a = activity();
+  const el = $('now');
+  el.classList.toggle('on', !!a);
+  el.classList.toggle('demo', !!a && demo);
+  $('nowText').textContent = a ? (demo ? `Demo · ${a.text}` : a.text) : 'Uit';
+  for (const [k, id] of Object.entries(TAB_IDS)) $(id).classList.toggle('live', a?.tab === k);
+  updateBusyNotes(a);
+}
+
+/** On a tab that doesn't own the dongle: say what starting here will interrupt. */
+function updateBusyNotes(a = activity()) {
+  for (const [id, tabs] of [['mapBusy', 'map'], ['alertBusy', 'alerts']]) {
+    const el = $(id);
+    const busy = a && a.tab !== tabs;
+    el.hidden = !busy;
+    if (busy) el.textContent = `De dongle luistert nu naar ${a.text}. Starten schakelt daarvan over.`;
+  }
+}
+
+// ---------- Data decoders (aircraft, ships, P2000, 433 MHz) ----------
+
+/** Points the dongle at a decoder's frequency. Stops whatever else was running. */
+async function startJob(id) {
+  if (job === id) return true;
+  if (sweeping) await stopSweepAndWait();
+  if (scanning) await stopScan();
+  if (job) await stopJob(false);
+  if (recorder.recording) recorder.stop();
+  let ok = false;
+  try {
+    ok = await ensureRadioForSweep();
+  } catch (err) {
+    setStatus(describeError(err), true);
+  }
+  if (!ok) {
+    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Radio.`, true);
+    return false;
+  }
+  const j = JOBS[id];
+  job = id;
+  demodulator.setVolume(0);
+  j.rx.start();
+  await setRateAndFrequency(j.rate, j.center);
+  setStatus(demo ? 'Demo: gesimuleerde signalen' : 'Ontvangen');
+  onJobChange();
+  return true;
+}
+
+/** Stops the decoder. `keepRadio` returns the dongle to the receiver, otherwise it stops. */
+async function stopJob(keepRadio = false) {
+  if (!job) return;
+  endJob();
+  if (!radio?.isPlaying()) return;
+  if (keepRadio) {
+    await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
+    demodulator.setVolume(settings.volume / 100);
+    setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
+  } else {
+    await radio.stop();
+    await radio.setSampleRate(SAMPLE_RATE);
+    await radio.setFrequency(settings.frequency);
+  }
+}
+
+/**
+ * Changes sample rate and frequency while running. The simulated dongle
+ * garbles its samples after a rate change, so the demo restarts instead.
+ */
+async function setRateAndFrequency(rate, hz) {
+  if (demo && radio.getSampleRate() !== rate) {
+    restarting = true;
+    try {
+      await radio.stop();
+      await radio.setSampleRate(rate);
+      await radio.setFrequency(hz);
+      await radio.start();
+    } finally {
+      restarting = false;
+    }
+    return;
+  }
+  await radio.setSampleRate(rate);
+  await radio.setFrequency(hz);
+}
+
+/** Forget the decoder state (the radio may already have stopped). */
+function endJob() {
+  if (!job) return;
+  JOBS[job].rx.stop();
+  job = null;
+  onJobChange();
+}
+
+const jobListeners = [];
+function onJobChange() {
+  updateNow();
+  for (const f of jobListeners) f(job);
+}
+
+const app = {
+  startJob,
+  stopJob,
+  get job() {
+    return job;
+  },
+  get demo() {
+    return demo;
+  },
+  onJobChange: (f) => jobListeners.push(f),
+  settings,
+  save: () => saveSettings(settings),
+  setStatus,
+  adsb,
+  ais,
+  p2000,
+  ism,
+  recorder,
+};
+
+// ---------- Recording ----------
+
+/** Audio from the demodulator, before the volume control. */
+function onAudio(left, right, rate) {
+  if (!recorder.recording) return;
+  // The scanner only records while someone talks (and not over digital voice).
+  if (scanning && (!scanner.busy || digitalCall)) return;
+  const mono = new Float32Array(left.length);
+  for (let i = 0; i < left.length; i++) mono[i] = (left[i] + right[i]) / 2;
+  recorder.add(mono, rate);
+}
+
+function toggleRecord() {
+  if (recorder.recording) {
+    recorder.stop();
+    return;
+  }
+  if (!radio?.isPlaying() || scanning || sweeping || job) return;
+  const name = settings.mode === 'WBFM' && rds.state.ps.trim() ? rds.state.ps.trim() : `${formatMHz(settings.frequency)} MHz`;
+  recorder.start({ label: name, frequency: settings.frequency, mode: settings.mode, source: 'radio' }, settings.mode === 'WBFM' ? 48000 : 16000);
+}
+
+function updateRecordUi() {
+  const rec = recorder.recording && recorder.active.meta.source === 'radio';
+  const btn = $('record');
+  btn.disabled = !rec && !(radio?.isPlaying() && !scanning && !sweeping && !job);
+  btn.classList.toggle('on', rec);
+  btn.title = rec ? 'Stop opname' : 'Opnemen wat je hoort';
+  const t = Math.floor(recorder.elapsed());
+  $('recordTime').textContent = rec ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : '';
+}
+
+/** Scanner: one recording per conversation. */
+function scanRecord() {
+  if (!$('scanRecord').checked || !scanning) {
+    if (recorder.recording && recorder.active.meta.source === 'scanner') recorder.stop(1);
+    return;
+  }
+  const plan = currentPlan();
+  const ch = scanner.current;
+  const cur = recorder.recording && recorder.active.meta.source === 'scanner' ? recorder.active.meta : null;
+  if (cur && (ch === null || cur.channel !== ch || cur.plan !== plan.id)) recorder.stop(1);
+  if (ch !== null && (scanner.busy || digitalCall) && !(recorder.recording && recorder.active.meta.channel === ch)) {
+    recorder.start({ label: channelName(plan, ch), frequency: plan.channels[ch].hz, mode: scanModeFor(plan), source: 'scanner', channel: ch, plan: plan.id }, 16000);
+  }
+}
+
+// ---------- RDS ----------
+
+rds.onUpdate = () => updateRds();
+function updateRds() {
+  const st = rds.state;
+  const on = settings.mode === 'WBFM' && !scanning && !sweeping && !job && radio?.isPlaying();
+  const has = on && (st.ps.trim() || st.rt);
+  $('rdsBadge').classList.toggle('off', !(on && st.groups > 0));
+  $('rdsBox').hidden = !has;
+  if (!has) return;
+  $('rdsPs').textContent = st.ps;
+  $('rdsRt').textContent = st.rt;
+  const meta = [];
+  if (st.pty) meta.push(PTY_NAMES[st.pty]);
+  if (st.pi !== null) meta.push(`PI ${st.pi.toString(16).toUpperCase().padStart(4, '0')}`);
+  if (st.tp) meta.push(st.ta ? 'Verkeersinfo nu' : 'Verkeersinfo');
+  $('rdsMeta').textContent = meta.join(' · ');
+  updateNow();
+}
+function resetRds() {
+  rds.reset();
+  updateRds();
 }
 
 // Keep the screen on while receiving: Android throttles pages in the background.
@@ -274,7 +531,12 @@ async function tune(hz) {
   saveSettings(settings);
   scope.setCenter(hz, SAMPLE_RATE);
   renderPresets();
-  if (radio && !sweeping && !scanning) await radio.setFrequency(hz);
+  if (hz !== rds.tunedTo) {
+    rds.tunedTo = hz;
+    resetRds();
+  }
+  updateNow();
+  if (radio && !sweeping && !scanning && !job) await radio.setFrequency(hz);
 }
 
 function applyMode(scheme) {
@@ -294,6 +556,8 @@ function applyMode(scheme) {
   $('modeBadge').textContent = scheme;
   if (scheme !== 'WBFM') $('stereoBadge').classList.add('off');
   saveSettings(settings);
+  updateRds();
+  updateNow();
 }
 
 const DEFAULT_STEP = { WBFM: 100000, NBFM: 12500, AM: 10000, USB: 1000, LSB: 1000, CW: 1000 };
@@ -330,6 +594,8 @@ async function ensureRadioForSweep() {
 async function startSweep(range) {
   if (sweeping) return;
   if (scanning) await stopScan();
+  if (job) await stopJob(true);
+  if (recorder.recording) recorder.stop();
   range ??= sweepRange();
   if (!range) {
     setStatus('Vul een geldig bereik in.', true);
@@ -342,7 +608,7 @@ async function startSweep(range) {
     setStatus(describeError(err), true);
   }
   if (!ok) {
-    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Ontvanger.`, true);
+    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Radio.`, true);
     return;
   }
   sweeping = true;
@@ -441,18 +707,25 @@ async function listenHere() {
   if (radio && !radio.isPlaying()) await radio.start();
 }
 
+const VIEW_IDS = { rx: 'rxView', scan: 'scanView', sweep: 'sweepView', map: 'mapView', alerts: 'alertView' };
+const TAB_IDS = { rx: 'tabRx', scan: 'tabScan', sweep: 'tabSweep', map: 'tabMap', alerts: 'tabAlerts' };
+const tabListeners = [];
 function showTab(which) {
-  const views = { rx: 'rxView', scan: 'scanView', sweep: 'sweepView' };
-  const tabs = { rx: 'tabRx', scan: 'tabScan', sweep: 'tabSweep' };
-  for (const k of Object.keys(views)) {
-    $(views[k]).hidden = k !== which;
-    $(tabs[k]).classList.toggle('active', k === which);
-    $(tabs[k]).setAttribute('aria-selected', String(k === which));
+  for (const k of Object.keys(VIEW_IDS)) {
+    $(VIEW_IDS[k]).hidden = k !== which;
+    $(TAB_IDS[k]).classList.toggle('active', k === which);
+    $(TAB_IDS[k]).setAttribute('aria-selected', String(k === which));
   }
   $('rxFooter').hidden = which !== 'rx';
+  settings.tab = which;
+  saveSettings(settings);
+  window.scrollTo(0, 0);
   if (which === 'sweep') sweepView.resize();
   else if (which === 'rx') scope.resize();
+  for (const f of tabListeners) f(which);
 }
+app.showTab = showTab;
+app.onTab = (f) => tabListeners.push(f);
 
 function bindSweepUi() {
   const sel = $('sweepBand');
@@ -488,9 +761,8 @@ function bindSweepUi() {
   sweepView.setRange(r[0], r[1]);
   sweepView.data = null;
 
-  $('tabRx').addEventListener('click', () => showTab('rx'));
-  $('tabScan').addEventListener('click', () => showTab('scan'));
-  $('tabSweep').addEventListener('click', () => showTab('sweep'));
+  for (const [k, id] of Object.entries(TAB_IDS)) $(id).addEventListener('click', () => showTab(k));
+  $('now').addEventListener('click', () => showTab(activity()?.tab ?? 'rx'));
   $('sweepStart').addEventListener('click', () => (sweeping ? stopSweep() : startSweep()));
   $('zoomIn').addEventListener('click', () => sweepView.zoom(2, selectedHz ?? undefined));
   $('zoomOut').addEventListener('click', () => sweepView.zoom(0.5, selectedHz ?? undefined));
@@ -546,6 +818,7 @@ function applyScanEnabled() {
 }
 
 function onScanChange() {
+  scanRecord();
   if (!scanning || !demodulator) return;
   const plan = currentPlan();
   if (scanner.current !== null) demodulator.setFrequencyOffset(plan.channels[scanner.current].hz - scanTuning.center);
@@ -593,13 +866,18 @@ function applyScanVolume() {
 function onDigitalCall(call) {
   if (call && !digitalCall) ambe?.reset();
   digitalCall = call;
+  scanRecord();
   applyScanVolume();
   updateScanDigital();
 }
 
 function playDigitalVoice(frames, call) {
   if (!ambe || !call || call.encrypted) return;
-  for (const f of frames) voicePlayer.play(ambe.decode(f).audio);
+  for (const f of frames) {
+    const audio = ambe.decode(f).audio;
+    voicePlayer.play(audio);
+    if (recorder.recording && recorder.active.meta.source === 'scanner') recorder.add(audio, 8000);
+  }
 }
 
 function updateScanDigital() {
@@ -626,6 +904,8 @@ scanner.onChange = onScanChange;
 async function startScan() {
   if (scanning) return;
   if (sweeping) await stopSweepAndWait();
+  if (job) await stopJob(true);
+  if (recorder.recording) recorder.stop();
   let ok = false;
   try {
     ok = await ensureRadioForSweep();
@@ -633,7 +913,7 @@ async function startScan() {
     setStatus(describeError(err), true);
   }
   if (!ok) {
-    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Ontvanger.`, true);
+    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Radio.`, true);
     return;
   }
   scanning = true;
@@ -642,8 +922,7 @@ async function startScan() {
   rxMode = demodulator.getMode();
   demodulator.setVolume(0);
   demodulator.setFrequencyOffset(0);
-  await radio.setSampleRate(scanTuning.rate);
-  await radio.setFrequency(scanTuning.center);
+  await setRateAndFrequency(scanTuning.rate, scanTuning.center);
   applyScanMode();
   scanner.threshold = scanPrefs().threshold;
   scanner.hangMs = scanPrefs().hang * 1000;
@@ -651,12 +930,14 @@ async function startScan() {
   applyScanEnabled();
   setStatus(demo ? 'Demo-scan (geen hardware)' : 'Scannen');
   updateScanUi();
+  updateNow();
 }
 
 /** Forget the scan state (the radio already stopped). */
 function endScan() {
   if (!scanning) return;
   scanning = false;
+  scanRecord();
   scanner.stop();
   applyDigital();
   demodulator?.setFrequencyOffset(0);
@@ -669,8 +950,7 @@ async function stopScan() {
   if (!scanning) return;
   endScan();
   if (radio?.isPlaying()) {
-    await radio.setSampleRate(SAMPLE_RATE);
-    await radio.setFrequency(settings.frequency);
+    await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
     demodulator.setVolume(settings.volume / 100);
     setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   }
@@ -829,6 +1109,12 @@ function bindScanUi() {
     $('volume').dispatchEvent(new Event('input'));
   });
   $('scanStart').addEventListener('click', () => (scanning ? stopScan() : startScan()));
+  $('scanRecord').checked = !!prefs.record;
+  $('scanRecord').addEventListener('change', () => {
+    prefs.record = $('scanRecord').checked;
+    saveSettings(settings);
+    scanRecord();
+  });
   $('scanSkip').addEventListener('click', () => scanner.skip());
   $('scanPin').addEventListener('click', () => scanner.pin(scanner.pinned ? null : scanner.current));
   $('scanAll').addEventListener('click', () => setAllScanChannels(true));
@@ -879,6 +1165,11 @@ function renderPresets() {
 function bindUi() {
   $('play').addEventListener('click', startStop);
   $('demo').addEventListener('click', startDemo);
+  $('record').addEventListener('click', toggleRecord);
+  recorder.onChange = () => updateRecordUi();
+  setInterval(() => {
+    if (recorder.recording) updateRecordUi();
+  }, 500);
 
   $('freq').addEventListener('change', () => {
     const mhz = parseFloat($('freq').value.replace(',', '.'));
@@ -1013,7 +1304,7 @@ function frame() {
     sweepView.draw();
   } else if (!$('scanView').hidden) {
     drawScanLevels();
-  } else if (radio?.isPlaying() && spectrum && !sweeping && !scanning) {
+  } else if (!$('rxView').hidden && radio?.isPlaying() && spectrum && !sweeping && !scanning && !job) {
     spectrum.getSpectrum(specBuf);
     // FFT output has DC at index 0; rotate so the tuned frequency is in the middle.
     const half = FFT_SIZE / 2;
@@ -1027,7 +1318,12 @@ function frame() {
 bindUi();
 bindSweepUi();
 bindScanUi();
+bindRecordings(app);
+bindMapTab(app);
+bindAlertsTab(app);
 restoreUi();
+if (settings.tab && VIEW_IDS[settings.tab]) showTab(settings.tab);
+updateNow();
 requestAnimationFrame(frame);
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

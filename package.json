@@ -8,11 +8,17 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "test:digital": "node scripts/digital-selftest.mjs",
+    "test:rds": "node scripts/rds-selftest.mjs",
+    "test:adsb": "node scripts/adsb-test.mjs",
+    "test:ais": "node scripts/ais-test.mjs",
+    "test:p2000": "node scripts/p2000-test.mjs",
+    "test:ism": "node scripts/ism-test.mjs",
     "build:mbelib": "sh scripts/build-mbelib.sh"
   },
   "dependencies": {
     "@jtarrio/signals": "^0.10.2",
-    "@jtarrio/webrtlsdr": "^3.0.7"
+    "@jtarrio/webrtlsdr": "^3.0.7",
+    "leaflet": "^1.9.4"
   },
   "devDependencies": {
     "vite": "^6.0.0"

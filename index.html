@@ -13,14 +13,9 @@
 <body>
   <header class="top">
     <h1><img src="./src/assets/logo.svg" alt="" class="logo">PocketSDR</h1>
-    <span id="status" class="status">Niet verbonden</span>
+    <button id="now" class="now" title="Wat de dongle nu doet"><span class="dot"></span><span id="nowText">Uit</span></button>
   </header>
-
-  <nav class="tabs" role="tablist">
-    <button id="tabRx" class="tab active" role="tab" aria-selected="true">Ontvanger</button>
-    <button id="tabScan" class="tab" role="tab" aria-selected="false">Scanner</button>
-    <button id="tabSweep" class="tab" role="tab" aria-selected="false">Band sweep</button>
-  </nav>
+  <p id="status" class="status">Niet verbonden</p>
 
   <div id="rxView">
   <section class="display">
@@ -35,7 +30,13 @@
     <div class="badges">
       <span id="modeBadge" class="badge">WBFM</span>
       <span id="stereoBadge" class="badge off">STEREO</span>
+      <span id="rdsBadge" class="badge off">RDS</span>
       <span id="demoBadge" class="badge warn" hidden>DEMO</span>
+    </div>
+    <div id="rdsBox" class="rds" hidden>
+      <div id="rdsPs" class="rds-ps"></div>
+      <div id="rdsRt" class="rds-rt"></div>
+      <div id="rdsMeta" class="rds-meta"></div>
     </div>
   </section>
 
@@ -47,6 +48,8 @@
 
   <section class="transport">
     <button id="play" class="primary">▶ Start</button>
+    <button id="record" class="secondary icon" disabled title="Opnemen wat je hoort" aria-label="Opnemen"><span class="rec-dot"></span><span id="recordTime"></span></button>
+    <button class="secondary icon openRecordings" title="Opnames" aria-label="Opnames">🎙<span class="count"></span></button>
     <button id="demo" class="secondary" title="Zonder hardware proberen">Demo</button>
   </section>
 
@@ -137,6 +140,8 @@
       <label>Volume <output id="scanVolumeOut">70%</output>
         <input id="scanVolume" type="range" min="0" max="100" value="70">
       </label>
+      <label class="check"><input id="scanRecord" type="checkbox"> Gesprekken automatisch opnemen</label>
+      <button class="secondary wide openRecordings">🎙 Opnames bekijken<span class="count"></span></button>
     </section>
     <footer>
       <p class="hint">De scanner luistert naar alle kanalen tegelijk, dus hij mist niets. Zodra er op een kanaal gepraat wordt, blijft hij daar tot het een paar seconden stil is. <em>Tik</em> op een kanaal om het wel of niet mee te scannen. <em>Dubbeltik</em> om op dat kanaal te blijven luisteren. De balk in elk kanaal toont het signaal.</p>
@@ -180,10 +185,88 @@
     </footer>
   </div>
 
+  <div id="mapView" hidden>
+    <div class="seg" role="tablist">
+      <button id="segPlanes" class="active">✈ Vliegtuigen</button>
+      <button id="segShips">🚢 Schepen</button>
+    </div>
+    <section class="map-wrap">
+      <div id="map"></div>
+      <button id="locate" class="map-btn" title="Mijn locatie" aria-label="Mijn locatie">◎</button>
+      <div id="mapCount" class="map-count"></div>
+    </section>
+    <p class="busy-note" id="mapBusy" hidden></p>
+    <section class="transport">
+      <button id="mapStart" class="primary">▶ Start vliegtuigen</button>
+    </section>
+    <section id="mapInfo" class="target-info" hidden></section>
+    <ul id="mapList" class="target-list"></ul>
+    <footer>
+      <p class="hint" id="mapHintPlanes">Vliegtuigen zenden op 1090 MHz (ADS-B) hun positie, hoogte, snelheid en vluchtnummer. Een korte antenne (ongeveer 7 cm per staafje) bij het raam werkt het best; buiten zie je ze vaak tot 200 km ver.</p>
+      <p class="hint" id="mapHintShips" hidden>Schepen zenden op 162 MHz (AIS) hun naam, positie, koers en bestemming. Dat lukt in de buurt van rivieren, kanalen en de kust. Gebruik dezelfde antenne als voor de marifoon.</p>
+      <p class="hint">De kaart komt van OpenStreetMap en heeft internet nodig. Zonder dongle zie je demo-vliegtuigen en -schepen.</p>
+    </footer>
+  </div>
+
+  <div id="alertView" hidden>
+    <div class="seg" role="tablist">
+      <button id="segP2000" class="active">🚨 P2000</button>
+      <button id="segIsm">🌡 433 MHz</button>
+    </div>
+    <p class="busy-note" id="alertBusy" hidden></p>
+    <section class="transport">
+      <button id="alertStart" class="primary">▶ Start P2000</button>
+    </section>
+
+    <div id="p2000Panel">
+      <section class="filters">
+        <input id="p2000Filter" type="search" placeholder="Zoek op plaats, straat of capcode" aria-label="Filter">
+        <div class="chips" id="p2000Services"></div>
+      </section>
+      <p id="p2000State" class="hint center"></p>
+      <ul id="p2000List" class="msg-list"></ul>
+      <footer>
+        <p class="hint">P2000 is het oproepnet van brandweer, ambulance en politie (169,650 MHz). Je ziet de meldingen als tekst, met de capcodes van de ontvangers. Meldingen blijven op dit toestel bewaard.</p>
+      </footer>
+    </div>
+
+    <div id="ismPanel" hidden>
+      <p id="ismState" class="hint center"></p>
+      <div id="ismSensors" class="sensor-grid"></div>
+      <h2 class="sub" id="ismEventsHead" hidden>Knoppen en schakelaars</h2>
+      <ul id="ismEvents" class="msg-list"></ul>
+      <footer>
+        <p class="hint">Op 433,92 MHz zenden draadloze thermometers, deurbellen, afstandsbedieningen en lichtschakelaars. Herkend worden thermometers van het type Nexus, Rubicson, Prologue en Alecto (veel goedkope weerstations), knoppen en sensoren met EV1527 of PT2262, en KlikAanKlikUit. Tik op een thermometer om hem een naam te geven.</p>
+      </footer>
+    </div>
+  </div>
+
   <footer id="rxFooter">
     <p id="support" class="hint"></p>
     <p class="hint">Sluit een RTL-SDR aan via een USB-OTG kabel en gebruik Chrome op Android. Tik op het spectrum om af te stemmen.</p>
   </footer>
+
+  <nav class="tabbar" role="tablist">
+    <button id="tabRx" class="active" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2"/><circle cx="8.5" cy="14" r="3"/><path d="M14 12h4M14 16h4M6 8l10-5"/></svg>Radio</button>
+    <button id="tabScan" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6M8 18v-6M12 18V9M16 18v-4M20 18V4"/></svg>Scanner</button>
+    <button id="tabSweep" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18h2l2-6 2 3 2-9 2 12 2-7 2 4 2-2 2 5h2"/></svg>Sweep</button>
+    <button id="tabMap" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>Kaart</button>
+    <button id="tabAlerts" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Meldingen</button>
+  </nav>
+
+  <dialog id="recDialog" class="sheet">
+    <div class="sheet-head">
+      <h2>Opnames</h2>
+      <button id="recClose" class="secondary" aria-label="Sluiten">✕</button>
+    </div>
+    <ul id="recList" class="rec-list"></ul>
+    <p class="hint">Opnames staan alleen op dit toestel. Met ⤓ bewaar je het geluid als WAV-bestand.</p>
+  </dialog>
 
   <script type="module" src="./src/main.js"></script>
 </body>

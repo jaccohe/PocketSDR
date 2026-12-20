@@ -50,6 +50,8 @@ export class Scope {
   }
 
   resize() {
+    // Hidden (another tab is open): measure again when it is shown.
+    if (!this.fall.clientWidth) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     for (const c of [this.spec, this.fall]) {
       c.width = Math.round(c.clientWidth * dpr);

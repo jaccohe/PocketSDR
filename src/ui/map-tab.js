@@ -1,0 +1,358 @@
+// The map tab: aircraft (ADS-B) and ships (AIS) on an OpenStreetMap map,
+// with a list below it. One of the two is received at a time.
+
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { NAV_STATUS, shipTypeName, shipCategory } from '../ais.js';
+
+const $ = (id) => document.getElementById(id);
+
+const PLANE = 'M12 2c.8 0 1.3.9 1.3 2v5.2l7.7 4.6v2l-7.7-2.3v4.6l2.2 1.7v1.6L12 20.4l-3.5 1v-1.6l2.2-1.7v-4.6L3 15.8v-2l7.7-4.6V4c0-1.1.5-2 1.3-2z';
+const SHIP = 'M12 2l5 14-5 4-5-4z';
+
+const SHIP_COLORS = { passenger: '#58a6ff', cargo: '#3fb950', tanker: '#f85149', leisure: '#d2a8ff', fishing: '#e3b341', service: '#ff9a3c', other: '#8b949e' };
+
+/** Aircraft colour by altitude: low is warm, high is cool. */
+function altColor(alt) {
+  if (alt === null || alt === undefined) return '#8b949e';
+  const t = Math.max(0, Math.min(1, alt / 40000));
+  return `hsl(${Math.round(20 + t * 220)}, 85%, 60%)`;
+}
+
+function km(a, b) {
+  const r = Math.PI / 180;
+  const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r);
+  const y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371;
+}
+
+function ago(t) {
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  return s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
+}
+
+const nf = (v, d = 0) => v.toLocaleString('nl-NL', { maximumFractionDigits: d, minimumFractionDigits: d });
+
+export function bindMapTab(app) {
+  const s = app.settings;
+  let kind = s.mapKind === 'ships' ? 'ships' : 'planes';
+  let map = null;
+  let home = s.home ?? null;
+  let homeMarker = null;
+  let selected = null; // key of the selected target
+  let trail = null;
+  const markers = new Map(); // key -> marker
+  if (home) app.adsb.home = home;
+
+  function ensureMap() {
+    if (map) return;
+    map = L.map('map', { zoomControl: true, attributionControl: true, worldCopyJump: true });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(map);
+    if (home) map.setView([home.lat, home.lon], kind === 'planes' ? 8 : 11);
+    else map.setView([52.2, 5.3], 7);
+    drawHome();
+    map.on('click', () => select(null));
+  }
+
+  function drawHome() {
+    if (!map || !home) return;
+    const icon = L.divIcon({ className: '', html: '<div class="home-dot"></div>', iconSize: [14, 14], iconAnchor: [7, 7] });
+    if (homeMarker) homeMarker.setLatLng([home.lat, home.lon]);
+    else homeMarker = L.marker([home.lat, home.lon], { icon, interactive: false, keyboard: false }).addTo(map);
+  }
+
+  const jobId = () => (kind === 'planes' ? 'adsb' : 'ais');
+
+  function targets() {
+    if (kind === 'planes') {
+      return [...app.adsb.aircraft.values()].map((a) => ({
+        key: `a${a.icao}`, src: a, lat: a.lat, lon: a.lon, seen: a.seen, rot: a.track ?? 0,
+        title: a.callsign || a.hex, color: altColor(a.ground ? 0 : a.alt), path: PLANE, size: 26,
+      }));
+    }
+    return [...app.ais.ships.values()].filter((v) => !v.base).map((v) => ({
+      key: `s${v.mmsi}`, src: v, lat: v.lat, lon: v.lon, seen: v.seen, rot: v.heading ?? v.course ?? 0,
+      moving: (v.speed ?? 0) > 0.5, title: v.name || String(v.mmsi), color: SHIP_COLORS[shipCategory(v.shipType)], path: SHIP, size: 22,
+    }));
+  }
+
+  function iconFor(t, sel) {
+    const shape = t.path === SHIP && !t.moving
+      ? `<circle cx="12" cy="12" r="5" fill="${t.color}" stroke="#000" stroke-width="1"/>`
+      : `<path d="${t.path}" fill="${t.color}" stroke="#000" stroke-width="1" transform="rotate(${t.rot} 12 12)"/>`;
+    const html = `<svg width="${t.size}" height="${t.size}" viewBox="0 0 24 24">${shape}</svg><span class="target-label">${escapeHtml(t.title)}</span>`;
+    return L.divIcon({ className: `target${sel ? ' sel' : ''}`, html, iconSize: [t.size, t.size], iconAnchor: [t.size / 2, t.size / 2] });
+  }
+
+  function render() {
+    const list = targets();
+    // Markers.
+    if (map) {
+      const keep = new Set();
+      for (const t of list) {
+        if (t.lat === null || t.lat === undefined) continue;
+        keep.add(t.key);
+        const sig = `${t.rot}|${t.color}|${t.title}|${t.moving}|${selected === t.key}`;
+        let m = markers.get(t.key);
+        if (!m) {
+          m = L.marker([t.lat, t.lon], { icon: iconFor(t, selected === t.key) }).addTo(map);
+          m.on('click', (e) => {
+            L.DomEvent.stopPropagation(e);
+            select(t.key);
+          });
+          m.sig = sig;
+          markers.set(t.key, m);
+        } else {
+          m.setLatLng([t.lat, t.lon]);
+          if (m.sig !== sig) {
+            m.setIcon(iconFor(t, selected === t.key));
+            m.sig = sig;
+          }
+        }
+      }
+      for (const [k, m] of markers) {
+        if (!keep.has(k)) {
+          m.remove();
+          markers.delete(k);
+        }
+      }
+      drawTrail(list.find((t) => t.key === selected));
+    }
+    renderList(list);
+    renderInfo(list.find((t) => t.key === selected));
+    const withPos = list.filter((t) => t.lat !== null && t.lat !== undefined).length;
+    $('mapCount').textContent = list.length
+      ? kind === 'planes' ? `✈ ${list.length} (${withPos} op de kaart)` : `🚢 ${list.length} (${withPos} op de kaart)`
+      : '';
+  }
+
+  function drawTrail(t) {
+    const pts = t?.src.trail?.map((p) => [p[0], p[1]]) ?? [];
+    if (t && t.lat !== null) pts.push([t.lat, t.lon]);
+    if (pts.length < 2) {
+      trail?.remove();
+      trail = null;
+      return;
+    }
+    if (trail) trail.setLatLngs(pts);
+    else trail = L.polyline(pts, { color: t.color, weight: 2, opacity: 0.8 }).addTo(map);
+  }
+
+  function sorted(list) {
+    return [...list].sort((a, b) => {
+      if (home) {
+        const da = a.lat !== null && a.lat !== undefined ? km(home, a) : 1e9;
+        const db = b.lat !== null && b.lat !== undefined ? km(home, b) : 1e9;
+        if (da !== db) return da - db;
+      }
+      return b.seen - a.seen;
+    });
+  }
+
+  // List items are kept per target and updated in place, so a tap isn't lost
+  // when an update arrives.
+  const items = new Map(); // key -> { li, button, ic, strong, sub, side }
+  function renderList(list) {
+    const ul = $('mapList');
+    if (!list.length) {
+      items.clear();
+      ul.replaceChildren();
+      const li = document.createElement('li');
+      li.className = 'empty';
+      const running = app.job === jobId();
+      li.textContent = running
+        ? kind === 'planes' ? 'Luisteren naar 1090 MHz… nog geen vliegtuigen gehoord.' : 'Luisteren naar 162 MHz… nog geen schepen gehoord. AIS-zenders melden zich elke paar seconden tot minuten.'
+        : `Druk op Start om ${kind === 'planes' ? 'vliegtuigen' : 'schepen'} te zoeken.`;
+      ul.append(li);
+      return;
+    }
+    ul.querySelector('.empty')?.remove();
+    const shown = sorted(list).slice(0, 60);
+    const keep = new Set(shown.map((t) => t.key));
+    for (const [k, it] of items) {
+      if (!keep.has(k)) {
+        it.li.remove();
+        items.delete(k);
+      }
+    }
+    for (const t of shown) {
+      let it = items.get(t.key);
+      if (!it) {
+        const li = document.createElement('li');
+        const button = document.createElement('button');
+        const ic = document.createElement('span');
+        ic.className = 'ic';
+        const main = document.createElement('span');
+        main.className = 'main';
+        const strong = document.createElement('strong');
+        const sub = document.createElement('span');
+        main.append(strong, sub);
+        const side = document.createElement('span');
+        side.className = 'side';
+        button.append(ic, main, side);
+        button.addEventListener('click', () => select(t.key, true));
+        li.append(button);
+        it = { li, button, ic, strong, sub, side };
+        items.set(t.key, it);
+      }
+      it.button.classList.toggle('sel', t.key === selected);
+      it.ic.style.color = t.color;
+      it.ic.textContent = kind === 'planes' ? '✈' : '▲';
+      it.strong.textContent = t.title;
+      it.sub.textContent = summary(t.src);
+      const hasPos = t.lat !== null && t.lat !== undefined;
+      const dist = home && hasPos ? `${nf(km(home, t))} km` : hasPos ? '' : 'geen positie';
+      it.side.replaceChildren(document.createTextNode(dist), document.createElement('br'), document.createTextNode(ago(t.seen)));
+      ul.append(it.li); // moves it into sorted order
+    }
+  }
+
+  function summary(v) {
+    if (kind === 'planes') {
+      const p = [];
+      if (v.ground) p.push('aan de grond');
+      else if (v.alt !== null) p.push(`${nf(v.alt)} ft`);
+      if (v.speed !== null) p.push(`${v.speed} kn`);
+      if (v.vrate) p.push(v.vrate > 0 ? '↗' : '↘');
+      return p.join(' · ') || v.hex;
+    }
+    const p = [];
+    const type = shipTypeName(v.shipType);
+    if (type) p.push(type);
+    if (v.speed !== null) p.push(`${nf(v.speed, 1)} kn`);
+    if (v.destination) p.push(`→ ${v.destination}`);
+    return p.join(' · ') || `MMSI ${v.mmsi}`;
+  }
+
+  function renderInfo(t) {
+    const el = $('mapInfo');
+    el.hidden = !t;
+    if (!t) return;
+    const v = t.src;
+    const rows = [];
+    let title;
+    let small;
+    if (kind === 'planes') {
+      title = v.callsign || v.hex;
+      small = `ICAO ${v.hex}`;
+      if (v.callsign) rows.push(['Vlucht', `<a href="https://www.flightradar24.com/${encodeURIComponent(v.callsign)}" target="_blank" rel="noopener">${escapeHtml(v.callsign)}</a>`]);
+      rows.push(['Hoogte', v.ground ? 'aan de grond' : v.alt !== null ? `${nf(v.alt)} ft (${nf(v.alt * 0.3048)} m)` : '–']);
+      rows.push(['Snelheid', v.speed !== null ? `${v.speed} kn (${nf(v.speed * 1.852)} km/u)` : '–']);
+      if (v.track !== null) rows.push(['Koers', `${v.track}°`]);
+      if (v.vrate) rows.push(['Stijgen', `${v.vrate > 0 ? '+' : ''}${nf(v.vrate)} ft/min`]);
+      if (v.squawk) rows.push(['Squawk', v.squawk + (v.squawk === '7700' ? ' (NOOD)' : v.squawk === '7600' ? ' (radio kapot)' : v.squawk === '7500' ? ' (kaping)' : '')]);
+    } else {
+      title = v.name || `MMSI ${v.mmsi}`;
+      small = `MMSI ${v.mmsi}`;
+      if (shipTypeName(v.shipType)) rows.push(['Type', shipTypeName(v.shipType)]);
+      if (v.callsign) rows.push(['Roepnaam', escapeHtml(v.callsign)]);
+      if (v.status !== null && NAV_STATUS[v.status]) rows.push(['Status', NAV_STATUS[v.status]]);
+      rows.push(['Snelheid', v.speed !== null ? `${nf(v.speed, 1)} kn (${nf(v.speed * 1.852, 1)} km/u)` : '–']);
+      if (v.course !== null) rows.push(['Koers', `${nf(v.course)}°`]);
+      if (v.destination) rows.push(['Bestemming', escapeHtml(v.destination)]);
+      if (v.length) rows.push(['Afmeting', `${v.length} × ${v.width} m`]);
+      rows.push(['Meer', `<a href="https://www.marinetraffic.com/nl/ais/details/ships/mmsi:${v.mmsi}" target="_blank" rel="noopener">MarineTraffic</a>`]);
+    }
+    if (home && t.lat !== null && t.lat !== undefined) rows.push(['Afstand', `${nf(km(home, t), 1)} km`]);
+    rows.push(['Gehoord', `${ago(v.seen)} geleden · ${v.messages} berichten`]);
+    el.innerHTML = `<h3>${escapeHtml(title)}<small>${escapeHtml(small)}</small></h3><dl>${rows.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl>`;
+  }
+
+  function select(key, pan = false) {
+    selected = key;
+    trail?.remove();
+    trail = null;
+    render();
+    if (pan && key && map) {
+      const t = targets().find((x) => x.key === key);
+      if (t && t.lat !== null && t.lat !== undefined) map.panTo([t.lat, t.lon]);
+      $('map').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function setKind(k) {
+    kind = k;
+    s.mapKind = k;
+    app.save();
+    $('segPlanes').classList.toggle('active', k === 'planes');
+    $('segShips').classList.toggle('active', k === 'ships');
+    $('mapHintPlanes').hidden = k !== 'planes';
+    $('mapHintShips').hidden = k !== 'ships';
+    selected = null;
+    items.clear();
+    $('mapList').replaceChildren();
+    for (const m of markers.values()) m.remove();
+    markers.clear();
+    trail?.remove();
+    trail = null;
+    updateButton();
+    render();
+  }
+
+  function updateButton() {
+    const running = app.job === jobId();
+    const btn = $('mapStart');
+    btn.textContent = running ? '■ Stop' : kind === 'planes' ? '▶ Start vliegtuigen' : '▶ Start schepen';
+    btn.classList.toggle('active', running);
+  }
+
+  $('segPlanes').addEventListener('click', () => setKind('planes'));
+  $('segShips').addEventListener('click', () => setKind('ships'));
+  $('mapStart').addEventListener('click', async () => {
+    if (app.job === jobId()) await app.stopJob(false);
+    else await app.startJob(jobId());
+    updateButton();
+    render();
+  });
+  $('locate').addEventListener('click', () => {
+    if (!('geolocation' in navigator)) {
+      app.setStatus('Locatie is niet beschikbaar in deze browser.', true);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        home = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        s.home = { lat: Math.round(home.lat * 1e4) / 1e4, lon: Math.round(home.lon * 1e4) / 1e4 };
+        app.save();
+        app.adsb.home = home;
+        $('locate').classList.add('on');
+        drawHome();
+        map?.setView([home.lat, home.lon], Math.max(map.getZoom(), kind === 'planes' ? 8 : 11));
+        render();
+      },
+      () => app.setStatus('Geen toegang tot je locatie. De kaart werkt ook zonder.', true),
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 },
+    );
+  });
+  if (home) $('locate').classList.add('on');
+
+  let visible = false;
+  app.onTab((tab) => {
+    visible = tab === 'map';
+    if (visible) {
+      ensureMap();
+      setTimeout(() => map.invalidateSize(), 50);
+      render();
+    }
+  });
+  app.onJobChange(() => {
+    updateButton();
+    if (visible) render();
+  });
+  app.adsb.onUpdate = () => visible && kind === 'planes' && render();
+  app.ais.onUpdate = () => visible && kind === 'ships' && render();
+  // Forget what hasn't been heard for a while; refresh the "seen" times.
+  setInterval(() => {
+    app.adsb.prune(60_000);
+    app.ais.prune(30 * 60_000);
+    if (visible) render();
+  }, 5000);
+  setKind(kind);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
