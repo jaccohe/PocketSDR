@@ -18,6 +18,14 @@ export class DabPlayer {
     // plus the USB transfers), so start with 0.6 s and add more after each underrun.
     this.lead = 0.6;
     this.underruns = 0;
+    this.audioSeconds = 0; // decoded audio, to compare with the clock
+    this.lastFormat = '';
+    this.decodeErrors = 0;
+  }
+
+  /** Seconds of audio scheduled ahead of what is playing now. */
+  buffered() {
+    return this.ac && this.at ? Math.max(0, this.at - this.ac.currentTime) : 0;
   }
 
   static supported() {
@@ -59,6 +67,7 @@ export class DabPlayer {
     this.decoder = new AudioDecoder({
       output: (data) => this.play(data),
       error: (err) => {
+        this.decodeErrors++;
         this.error = String(err.message || err);
         this.cfgKey = '';
       },
@@ -95,7 +104,10 @@ export class DabPlayer {
       for (let i = 0; i < n; i += 16) peak = Math.max(peak, Math.abs(out[i]));
     }
     data.close();
+    if (!this.played) this.t0 = this.ac.currentTime;
     this.played++;
+    this.audioSeconds += n / data.sampleRate;
+    this.lastFormat = `${n}@${data.sampleRate}`;
     this.level = 0.8 * this.level + 0.2 * peak;
     const src = this.ac.createBufferSource();
     src.buffer = buf;
@@ -142,5 +154,8 @@ export class DabPlayer {
     this.played = 0;
     this.lead = 0.6;
     this.underruns = 0;
+    this.audioSeconds = 0;
+    this.lastFormat = '';
+    this.decodeErrors = 0;
   }
 }

@@ -245,11 +245,30 @@ export function bindDab(app) {
       else state = a.auBad + 6 * (a.lost ?? 0) > a.auOk / 10 ? 'Ontvangst hapert: probeer de antenne te verplaatsen.' : 'Ontvangst goed';
     }
     $('dabState').textContent = state;
+    renderDiag(on && !scanning && st.synced);
     $('dabPlay').disabled = !current && !on;
     $('dabPlay').textContent = on && !scanning ? '■ Stop' : '▶ Luister';
     $('dabPlay').classList.toggle('active', on && !scanning);
     app.setJobLabel('dab', sv ? `DAB+ · ${sv.label}` : `DAB+ · ${channelName(tunedHz)}`);
     renderPad();
+  }
+
+  /** Numbers to tell where it goes wrong when the audio stutters. */
+  function renderDiag(show) {
+    const el = $('dabDiag');
+    el.hidden = !show;
+    if (!show) return;
+    const st = dab.status;
+    const a = st.audio ?? {};
+    const p = dab.player;
+    const f = (x, d = 0) => (x ?? 0).toFixed(d).replace('.', ',');
+    const wall = p.played && p.ac ? p.ac.currentTime - p.t0 : 0;
+    el.textContent = [
+      `CPU ${f(100 * (st.load ?? 0))}% · kwaliteit ${f(100 * (st.quality ?? 0))}% · FIC ${st.ficOk ?? 0}/${st.ficBad ?? 0} fout`,
+      `superframes ${a.superframes ?? 0} · verloren ${a.lost ?? 0} · RS-fout ${a.rsFail ?? 0} · AU ${a.auOk ?? 0}/${a.auBad ?? 0} fout`,
+      `hersync ${st.resyncs ?? 0} · gemiste CIF ${st.missedCifs ?? 0}`,
+      `buffer ${f(p.buffered(), 2)} s · onderloop ${p.underruns} · audio ${f(p.audioSeconds, 1)} s in ${f(wall, 1)} s · ${p.lastFormat || '–'}${p.decodeErrors ? ` · decoderfout ${p.decodeErrors}` : ''}`,
+    ].join('\n');
   }
 
   function renderPad() {
