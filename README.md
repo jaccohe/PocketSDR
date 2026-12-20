@@ -29,7 +29,7 @@ RTL2832U-dongles met een **R820T/R820T2/R828D/R860** tuner, dus onder andere RTL
 
 De scanner ontcijfert digitale portofoons: **DMR** (Tier I, ook repeaters) in de band *PMR446 analoog + DMR* en **dPMR** in de band *dPMR446*. Zodra er op het kanaal een digitaal gesprek is, toont de app de kleurcode, wie met wie praat (radio-ID en gespreksgroep) en of het gesprek versleuteld is, en speelt de spraak af in plaats van het FM-geraas. In de demo zendt PMR446 kanaal 3 een DMR-gesprek uit (met stille spraak).
 
-- De spraakcodec AMBE+2 wordt gedecodeerd met [mbelib](https://github.com/szechyjs/mbelib) (ISC-licentie), als WebAssembly in `public/mbelib.wasm`. **AMBE+2 is gepatenteerd door Digital Voice Systems Inc.; mbelib is een onafhankelijke implementatie en het gebruik ervan is op eigen risico.**
+- De spraakcodec AMBE+2 wordt gedecodeerd met [mbelib](https://github.com/szechyjs/mbelib) (ISC-licentie), als WebAssembly in `public/mbelib.wasm`.
 - Versleutelde (DMR privacy) en gescramblede (dPMR) gesprekken zijn niet te verstaan; de app laat dan alleen de gegevens zien.
 - Delen van de dPMR-decoder volgen [DSD](https://github.com/szechyjs/dsd) (ISC-licentie).
 
