@@ -1243,6 +1243,12 @@ function showSweepReadout(hz, level) {
   updateSweepButtons();
 }
 
+/** Rounds to the channel raster when that is within `tol` of the measurement, else to 100 Hz. */
+function snapNear(hz, raster, tol) {
+  const r = Math.round(hz / raster) * raster;
+  return Math.round(Math.abs(r - hz) <= tol ? r : Math.round(hz / 100) * 100);
+}
+
 async function listenHere() {
   if (selectedHz === null) return;
   if (sweeping) await stopSweepAndWait();
@@ -1254,7 +1260,12 @@ async function listenHere() {
   $('stepSize').value = String(step);
   settings.step = step;
   showTab('rx');
-  await tune(Math.round(selectedHz / step) * step);
+  // The tap has already been moved onto the measured peak. Rounding that to
+  // the step size could put the station outside the narrow filter (airband
+  // ATIS on 126.025 became 126.030, PMR 446.00625 became 446.000), so only
+  // snap to a channel raster that is really close.
+  const raster = mode === 'AM' && selectedHz >= 108e6 && selectedHz <= 137e6 ? 25_000 / 3 : step;
+  await tune(snapNear(selectedHz, raster, mode === 'WBFM' ? 50_000 : 1500));
   if (radio && !radio.isPlaying()) await radio.start();
 }
 
