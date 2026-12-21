@@ -148,6 +148,8 @@ export class ChannelScanner {
     this.sorted.sort();
     const floor = this.sorted[Math.floor(fb.length * 0.3)] + 1e-20;
     this.noise = floor / segments; // noise power of one FFT bin
+    // The same speed whatever the size of a block: 0.7 per 50 ms.
+    const keep = 0.7 ** (block.I.length / this.rate / 0.05);
     for (let c = 0; c < this.bins.length; c++) {
       const bins = this.bins[c];
       let p = 0;
@@ -155,7 +157,7 @@ export class ChannelScanner {
       const db = 10 * Math.log10(p / bins.length / floor + 1e-12);
       // Quick to rise, slower to fall: speech has short pauses.
       const prev = this.levels[c];
-      this.levels[c] = db > prev ? db : prev * 0.7 + db * 0.3;
+      this.levels[c] = db > prev ? db : prev * keep + db * (1 - keep);
     }
     this.update(this.clock());
   }

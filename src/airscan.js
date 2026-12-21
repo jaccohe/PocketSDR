@@ -20,8 +20,15 @@ const FFT_SIZE = 8192; // 293 Hz per bin
 const REACH = 1_000_000;
 const HALF = 3000; // measured either side of a channel; the raster is 8.33 kHz
 
-const SETTLE = 120; // ms after a retune before levels count
-const DWELL = 200; // ms on a block where nothing happens, after settling
+const SETTLE = 25; // ms after a retune before levels count
+export const LOOKS = 2; // measurements of a view where nothing happens
+/**
+ * Transfers a second. Two are always under way during a retune and have to be
+ * thrown away, so small ones make the scan fast. But then a busy phone loses
+ * samples sooner: while listening the usual size is better.
+ */
+export const FAST_BUFFERS = 50;
+export const LISTEN_BUFFERS = 20;
 const VOICE_MS = 5000; // a carrier that has had no speech for this long is left alone
 const MUTE_CARRIER = 10 * 60_000;
 const MUTE_SKIP = 30_000;
@@ -235,6 +242,8 @@ export class AirScanner extends ChannelScanner {
     super();
     this.running = false;
     this.probe = null;
+    this.hops = [];
+    this.roundMs = null;
     this.freqs = []; // [{ hz, kind, on, fav, ... }]: everything known here, also what is off
     this.byHz = new Map();
     this.blocks = [];
@@ -269,6 +278,8 @@ export class AirScanner extends ChannelScanner {
     this.running = true;
     this.index = -1;
     this.muted.clear();
+    this.hops = [];
+    this.roundMs = null;
     this.pinHz = null;
     this.block = null;
   }
@@ -306,7 +317,8 @@ export class AirScanner extends ChannelScanner {
     this.skipBlocks = 2; // transfers that were on their way during the retune
     this.measured = 0;
     this.enable();
-    if (this.pinHz !== null) {
+    if (this.pinHz === null) this.countRound();
+    else {
       const i = channels.findIndex((c) => c.hz === this.pinHz);
       if (i >= 0) {
         this.enter(i);
@@ -336,7 +348,7 @@ export class AirScanner extends ChannelScanner {
       if (this.current !== null) return null;
       const waited = this.clock() - this.arrivedAt;
       // Something came up in the last measurement: give it one more.
-      if (waited < 3000 && (this.measured < 3 || waited < SETTLE + DWELL || this.almost)) return null;
+      if (waited < 3000 && (this.measured < LOOKS || this.almost)) return null;
     }
     const n = this.blocks.length;
     const look = this.discover || !n;
@@ -365,7 +377,9 @@ export class AirScanner extends ChannelScanner {
       this.probe = {
         hz,
         center,
-        skip: 4, // transfers from before the gain changed
+        skip: 3, // transfers from before the gain changed
+        wait: 0.15 * AIRSCAN_RATE, // samples for the tuner to settle
+        want: 0.35 * AIRSCAN_RATE, // samples to measure: long enough to average speech
         p: [],
         n: [],
         done: (v) => {
@@ -379,21 +393,39 @@ export class AirScanner extends ChannelScanner {
 
   probeBlock(block) {
     const m = this.probe;
-    if (block.frequency !== m.center || m.skip-- > 0) return;
+    if (block.frequency !== m.center) return;
+    m.wait -= block.I.length;
+    if (m.skip-- > 0 || m.wait > 0) return;
+    m.want -= block.I.length;
     const at = (d) => narrowPower(block.I, block.Q, m.hz - m.center + d, AIRSCAN_RATE);
     m.p.push(at(0));
     // The quietest places next to it are the noise.
     m.n.push([-45_000, -33_000, -21_000, 21_000, 33_000, 45_000].map(at).sort((a, b) => a - b)[2]);
-    if (m.p.length < 7) return;
+    if (m.want > 0) return;
     const db = (list) => 10 * Math.log10(list.reduce((a, b) => a + b, 0) / list.length + 1e-20);
     m.done({ p: db(m.p), n: db(m.n) });
   }
 
   /** After a pause of the scan: carry on as if nothing happened. */
   resume() {
+    this.hops = [];
     this.lastHeard = this.clock();
     this.settleUntil = this.clock() + SETTLE;
     this.skipBlocks = 3;
+  }
+
+  /** Keeps `roundMs`, how long the last undisturbed round past all views took. */
+  countRound() {
+    const views = this.blocks.length + (this.discover || !this.blocks.length ? 1 : 0);
+    const now = this.clock();
+    this.hops.push(now);
+    if (this.hops.length > views + 1) this.hops.splice(0, this.hops.length - views - 1);
+    if (this.hops.length === views + 1) this.roundMs = now - this.hops[0];
+  }
+
+  /** The samples should come in small pieces (scanning) or the usual ones (listening). */
+  get buffers() {
+    return this.pinHz !== null || (this.current !== null && this.heardVoice) ? LISTEN_BUFFERS : FAST_BUFFERS;
   }
 
   receiveSamples(block) {
@@ -433,6 +465,7 @@ export class AirScanner extends ChannelScanner {
   }
 
   enter(i) {
+    this.hops = []; // a stop doesn't count as scanning time
     const now = this.clock();
     const c = this.plan.channels[i];
     this.since = now;

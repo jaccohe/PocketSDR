@@ -72,7 +72,7 @@ for (let hz = 118e6; hz <= 137e6; hz += 25_000) assert.ok(DISCOVERY.some((d) => 
 // ---------- A simulated airband ----------
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-const N = 65536;
+const N = 48128; // a transfer at 50 a second
 let time = 0; // seconds
 
 /** Speech-like: tones whose strength follows syllables with pauses between words. */
@@ -200,6 +200,16 @@ const list = () => [
   assert.ok(stays.length === 2 && stays[0].t < 4.2, `found quickly, at ${stays[0]?.t}`);
   assert.ok(stays[1].t < 9.3, 'was still there for the answer');
   assert.equal(s.current, null, 'carries on scanning after the silence');
+}
+{
+  // Speed: a round past the Groningen list, with 20 ms per transfer and none for the retune itself.
+  time = 0;
+  const s = new AirScanner();
+  s.setList(groningen.map((f) => ({ ...f, on: f.kind !== 'atis' })), true);
+  s.begin();
+  run(s, [], 6);
+  assert.ok(s.roundMs > 0 && s.roundMs < 1300, `a round takes ${s.roundMs} ms`);
+  console.log(`round: ${Math.round(s.roundMs)} ms for ${s.blocks.length + 1} views`);
 }
 {
   // A favourite goes first, also when another in the same view is stronger.

@@ -3,6 +3,7 @@
 // src/airscan.js, the frequencies come from src/data/airfreqs.json.
 
 import { AIR_START, AIR_STOP, KINDS, SteadyWatch, channelText, distanceKm, direction, guessName, isArea, matches, nearby, readAirports } from '../airband.js';
+import { LOOKS } from '../airscan.js';
 
 const $ = (id) => document.getElementById(id);
 const DEMO_HOME = { lat: 52.0907, lon: 5.1214, name: 'Utrecht (demo)' };
@@ -360,7 +361,7 @@ export function bindAirScan(app) {
   flight.onChange = () => render();
   /** Keeps an eye on the discovered frequencies in view, also those that are off. */
   function watchSteady() {
-    if (scanner.measured < 3) return;
+    if (scanner.measured < LOOKS) return;
     let change = false;
     for (const u of unknowns()) {
       if (u.fixed || Math.abs(u.hz - scanner.center) > 1e6) continue;
@@ -377,6 +378,7 @@ export function bindAirScan(app) {
     }
   }
   let lastDraw = 0;
+  let lastMeta = 0;
   scanner.onLevels = () => {
     remember();
     watchSteady();
@@ -390,6 +392,11 @@ export function bindAirScan(app) {
     }
     if (visible && performance.now() - lastDraw > 90) {
       lastDraw = performance.now();
+      // Once a second is often enough for the time of a round.
+      if (scanner.current === null && scanner.roundMs !== lastRound && lastDraw - lastMeta > 1000) {
+        lastMeta = lastDraw;
+        render();
+      }
       drawBand();
       drawBars();
     }
@@ -469,7 +476,16 @@ export function bindAirScan(app) {
     }
   }
 
+  /** Below "Luistert rond…": what it scans and how long a round takes. */
+  function roundText(n) {
+    const round = scanner.roundMs ? ` · rondje ${(scanner.roundMs / 1000).toFixed(1).replace('.', ',')} s` : '';
+    if (!n) return 'Zoekt naar onbekende frequenties';
+    return `${n} frequenties${round || ` in ${scanner.blocks.length} ${scanner.blocks.length === 1 ? 'groep' : 'groepen'}`}`;
+  }
+
+  let lastRound = null;
   function render() {
+    lastRound = scanner.roundMs;
     const on = flight.active;
     const c = on && !flight.hopping ? scanner.channel : null;
     const talking = !!c && scanner.talking;
@@ -490,7 +506,7 @@ export function bindAirScan(app) {
       meta = [`${c.ch ?? channelText(c.hz)} MHz`, KINDS[c.kind].label, c.note, Number.isFinite(c.km) && c.km > 0 ? `${km(c.km)} ${c.bearing}` : ''].filter(Boolean).join(' · ');
     } else if (on) {
       name = 'Luistert rond…';
-      meta = scanner.block?.discovery ? 'Zoekt naar onbekende frequenties' : `${n} frequenties in ${scanner.blocks.length} ${scanner.blocks.length === 1 ? 'groep' : 'groepen'}`;
+      meta = roundText(n);
     }
     $('fsName').textContent = name;
     $('fsMeta').textContent = meta;
