@@ -66,6 +66,7 @@ De app heeft onderin zes tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart**
 - **POCSAG** (Meldingen, standaard 439,9875 MHz DAPNET): pagerberichten op 512, 1200 en 2400 baud tegelijk, als tekst of cijfers, met capcode. Meerdere frequenties binnen ongeveer 800 kHz worden tegelijk gedecodeerd. Test: `npm run test:pocsag`.
 - **ACARS** (Meldingen, 131,525 / 131,725 / 131,825 MHz tegelijk): tekstberichten van en naar vliegtuigen, met registratie, vluchtnummer en wat het label betekent; staat het vliegtuig op de kaart, dan spring je erheen. Test: `npm run test:acars`.
 - **Radiosondes** (Kaart → 🎈 Sondes, 400–406 MHz): Vaisala RS41-weerballonnen (zoals die van De Bilt). De app zoekt de band af in drie stappen, volgt de ballon (positie, hoogte, stijgsnelheid, wind, temperatuur na ongeveer een minuut kalibratie) en schat na het knappen waar hij landt. Test: `npm run test:sonde`.
+- **Signaalsterkte** (Kaart → 📶 Sterkte): meet al lopend of rijdend hoe sterk de zender waar je naar luistert binnenkomt en tekent dat als kleurenspoor, bewaard per frequentie. Het niveau is het vermogen in het kanaal min de versterking (die staat dan vast), dus sporen van verschillende dagen zijn onderling te vergelijken zolang je dezelfde antenne gebruikt. Test: `npm run test:strength`.
 - **P2000** (Meldingen, 169,650 MHz FLEX): meldingen van brandweer, ambulance en politie als tekst, met capcodes, kleur per dienst en een zoekfilter.
 - **433 MHz** (Meldingen): bandenspanningssensoren (TPMS) van Renault/Dacia, Citroën/Peugeot, Hyundai/Kia (VDO), Ford, Toyota en Honda/Hyundai (TRW), en thermometers van het type Nexus, Rubicson, Prologue en Alecto, knoppen/deurbellen/sensoren met EV1527 of PT2262, en KlikAanKlikUit.
 - **868 MHz** (Meldingen): weerstations en sensoren van Bresser, Fine Offset/Ecowitt/Froggit, LaCrosse en TFA, energiemeters EMT7110, alarmsensoren van Olympia Protect en Visonic PowerCode, en gas-, water- en warmtemeters met wireless M-Bus (mode T, C en S). Versleutelde meterstanden blijven dicht; je ziet dan alleen merk, soort en meternummer.
@@ -107,6 +108,7 @@ src/sonde.js          radiosondes (RS41: GFSK, Reed-Solomon, GPS)
 src/tpms.js           bandenspanningssensoren
 src/flex.js           P2000 (FLEX, BCH)
 src/ism.js            433 MHz-apparaten (pulsen meten + protocollen)
+src/strength.js       signaalsterkte meten, koppelen aan GPS en bewaren
 src/srd.js            868 MHz-ontvanger (twee kanalen, FSK en OOK)
 src/fsk.js            FSK-bursts vinden en bits lezen
 src/srd-protocols.js  868 MHz-weerstations en alarmsensoren

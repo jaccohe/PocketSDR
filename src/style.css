@@ -513,6 +513,19 @@ footer { padding: 1rem; }
 .iss-full { display: block; width: 100%; border-radius: .5rem; background: #000; }
 #issProgress { height: 100%; width: 0; background: var(--accent); transition: width .4s; }
 
+/* ---------- Signal strength track ---------- */
+.seg-many { overflow-x: auto; scrollbar-width: none; gap: .1rem; }
+.seg-many button { flex: 1 0 auto; font-size: .76rem; padding-inline: .3rem; }
+.strength-legend { margin: .6rem 0; font-size: .78rem; color: var(--muted); }
+.strength-bar { height: .7rem; border-radius: 4px; }
+.strength-scale { display: flex; justify-content: space-between; margin-top: .2rem; }
+.strength-none i { display: inline-block; width: 1.2rem; height: .45rem; border-radius: 3px; margin-right: .2rem; vertical-align: .05em; }
+.strength-saved { display: flex; gap: .4rem; }
+.strength-saved select { flex: 1; min-width: 0; padding: .5rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); }
+.strength-best { color: #fff; font-size: 20px; line-height: 22px; text-align: center; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 5px #000; }
+.strength-popup .leaflet-popup-content-wrapper, .strength-popup .leaflet-popup-tip { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+.strength-popup .leaflet-popup-content { margin: .5rem .7rem; font-size: .82rem; line-height: 1.4; }
+
 /* ---------- 868 MHz ---------- */
 .tpms-list .locked { color: var(--muted); font-size: .85rem; text-align: right; align-self: center; }
 #ismMetric { margin: .5rem 0 0; }

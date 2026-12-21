@@ -23,6 +23,7 @@
     "test:acars": "node scripts/acars-test.mjs",
     "test:srd": "node scripts/srd-test.mjs",
     "test:sweep": "node scripts/sweep-test.mjs",
+    "test:strength": "node scripts/strength-test.mjs",
     "test:orbit": "node scripts/orbit-test.mjs",
     "test:sstv": "node scripts/sstv-test.mjs"
   },

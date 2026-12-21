@@ -13,6 +13,8 @@ const KINDS = {
   ships: { job: 'ais', icon: '🚢', start: '▶ Start schepen', zoom: 11 },
   aprs: { job: 'aprs', icon: '📡', start: '▶ Start APRS', zoom: 10 },
   sondes: { job: 'sonde', icon: '🎈', start: '▶ Zoek radiosondes', zoom: 8 },
+  // Not a decoder: measures the station you listen to (see ui/strength.js).
+  strength: { job: null, icon: '📶', start: '▶ Start meten', stop: '■ Stop meten', zoom: 15 },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -77,6 +79,7 @@ export function bindMapTab(app) {
   const jobId = () => KINDS[kind].job;
 
   function targets() {
+    if (kind === 'strength') return [];
     if (kind === 'planes') {
       return [...app.adsb.aircraft.values()].map((a) => ({
         key: `a${a.icao}`, src: a, lat: a.lat, lon: a.lon, seen: a.seen, rot: a.track ?? 0,
@@ -117,6 +120,7 @@ export function bindMapTab(app) {
   }
 
   function render() {
+    app.strength.attach(kind === 'strength' ? map : null);
     const list = targets();
     // Markers.
     if (map) {
@@ -367,6 +371,10 @@ export function bindMapTab(app) {
     $('segShips').classList.toggle('active', k === 'ships');
     $('segAprs').classList.toggle('active', k === 'aprs');
     $('segSondes').classList.toggle('active', k === 'sondes');
+    $('segStrength').classList.toggle('active', k === 'strength');
+    $('mapHintStrength').hidden = k !== 'strength';
+    $('strengthBox').hidden = k !== 'strength';
+    $('mapList').hidden = k === 'strength';
     $('mapHintSondes').hidden = k !== 'sondes';
     $('mapHintPlanes').hidden = k !== 'planes';
     $('mapHintShips').hidden = k !== 'ships';
@@ -384,15 +392,16 @@ export function bindMapTab(app) {
     trail = null;
     updateButton();
     render();
+    app.updateNow(); // the note about what starting interrupts depends on the kind
   }
 
   // Ships are also received while the marifoon plays.
-  const isRunning = () => app.job === jobId() || (kind === 'ships' && app.marine.active);
+  const isRunning = () => (kind === 'strength' ? app.strength.active : app.job === jobId()) || (kind === 'ships' && app.marine.active);
 
   function updateButton() {
     const running = isRunning();
     const btn = $('mapStart');
-    btn.textContent = running ? '■ Stop' : KINDS[kind].start;
+    btn.textContent = running ? KINDS[kind].stop ?? '■ Stop' : KINDS[kind].start;
     btn.classList.toggle('active', running);
   }
 
@@ -417,8 +426,13 @@ export function bindMapTab(app) {
   $('segShips').addEventListener('click', () => setKind('ships'));
   $('segAprs').addEventListener('click', () => setKind('aprs'));
   $('segSondes').addEventListener('click', () => setKind('sondes'));
+  $('segStrength').addEventListener('click', () => setKind('strength'));
+  app.strength.onChange(() => updateButton());
   $('mapStart').addEventListener('click', async () => {
-    if (kind === 'ships' && app.marine.active) await app.marine.off();
+    if (kind === 'strength') {
+      if (app.strength.active) app.strength.stop();
+      else await app.strength.start();
+    } else if (kind === 'ships' && app.marine.active) await app.marine.off();
     else if (app.job === jobId()) await app.stopJob(false);
     else await app.startJob(jobId());
     updateButton();
@@ -462,6 +476,8 @@ export function bindMapTab(app) {
     if (visible) {
       ensureMap();
       setTimeout(() => map.invalidateSize(), 50);
+      // On a narrow phone the kinds scroll sideways: show the chosen one.
+      document.querySelector('#mapView .seg-many .active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       render();
     }
   });
