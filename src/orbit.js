@@ -77,6 +77,8 @@ async function download(id) {
       if (!data) continue;
       const orbit = { id, ...data, fetched: Date.now(), source: s.name };
       if (toSatrec(orbit).error) continue;
+      // The TLE API sometimes gives a planned orbit of next week: wrong for today.
+      if (epochOf(orbit) - Date.now() > 24 * 3600_000) continue;
       const all = readCache();
       all[id] = orbit;
       try {

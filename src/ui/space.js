@@ -5,6 +5,10 @@
 const $ = (id) => document.getElementById(id);
 const PANELS = { weather: 'weatherPanel', iss: 'issPanel' };
 
+const listeners = [];
+/** f(kind) when a panel comes into view, f(null) when the tab closes. Works before bindSpace too. */
+export const onSpace = (f) => listeners.push(f);
+
 export function bindSpace(app) {
   const s = app.settings;
   const buttons = [...$('spaceSeg').querySelectorAll('button')];
@@ -12,9 +16,7 @@ export function bindSpace(app) {
   for (const b of buttons) b.hidden = !kinds.includes(b.dataset.kind);
   $('spaceSeg').hidden = kinds.length < 2;
 
-  const listeners = [];
-  /** f(kind) when a panel comes into view, f(null) when the tab closes. */
-  app.onSpace = (f) => listeners.push(f);
+  app.onSpace = onSpace;
   let visible = false;
   let kind = kinds.includes(s.spaceKind) ? s.spaceKind : kinds[0];
 
