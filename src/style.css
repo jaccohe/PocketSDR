@@ -477,3 +477,38 @@ footer { padding: 1rem; }
 /* ---------- Space tab ---------- */
 .space-home { margin: .25rem 1rem .75rem; padding: .7rem .8rem; border: 1px solid var(--accent); border-radius: .7rem; background: var(--panel); font-size: .9rem; }
 .space-home p { margin: 0 0 .6rem; }
+
+/* ---------- ISS pictures ---------- */
+.iss-note { margin: .25rem 1rem .6rem; padding: .55rem .8rem; border-radius: .6rem; background: var(--panel); border: 1px solid var(--line); font-size: .85rem; line-height: 1.4; }
+.iss-note p { margin: 0; }
+.iss-note a { color: var(--accent); }
+.iss-next { display: flex; gap: .9rem; align-items: center; margin: 0 1rem .75rem; }
+.iss-next-text { flex: 1; min-width: 0; }
+.iss-next h2 { font-size: 1.1rem; margin: 0 0 .25rem; font-variant-numeric: tabular-nums; }
+.iss-next p { margin: 0 0 .2rem; font-size: .9rem; }
+.iss-sky:empty { display: none; }
+.iss-sky { width: 7.5rem; flex: none; }
+.iss-sky svg { display: block; width: 100%; }
+.iss-sky circle, .iss-sky path { fill: none; stroke: var(--line); stroke-width: .8; }
+.iss-sky circle.edge { fill: var(--panel); stroke: var(--muted); }
+.iss-sky polyline { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.iss-sky circle.from { fill: var(--accent); stroke: none; }
+.iss-sky circle.now { fill: var(--ok); stroke: var(--bg); stroke-width: 1.2; }
+.iss-sky text { fill: var(--muted); font-size: 8px; text-anchor: middle; paint-order: stroke; stroke: var(--panel); stroke-width: 2px; }
+#issFreq { flex: 1; min-width: 0; }
+.iss-live { margin: .75rem 1rem; }
+.iss-live canvas { display: block; width: 100%; max-width: 480px; margin: 0 auto .4rem; border-radius: .5rem; border: 1px solid var(--line); background: #000; }
+.iss-section { margin: 1rem 1rem 0; }
+.iss-section h2 { font-size: 1rem; margin: 0 0 .4rem; }
+.iss-section .muted { color: var(--muted); font-weight: 400; }
+.iss-gallery { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .5rem; }
+.iss-gallery button { width: 100%; padding: 0; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; background: var(--panel); text-align: left; }
+.iss-gallery img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #000; }
+.iss-gallery span { display: block; padding: .35rem .5rem; font-size: .78rem; color: var(--muted); }
+.iss-passes { list-style: none; margin: 0; padding: 0; }
+.iss-passes .day { margin: .5rem 0 .2rem; color: var(--muted); font-size: .8rem; }
+.iss-passes .pass { display: grid; grid-template-columns: auto 1fr auto; gap: .7rem; align-items: center; padding: .3rem 0; border-bottom: 1px solid var(--line); font-size: .88rem; font-variant-numeric: tabular-nums; }
+.iss-passes .pass span { color: var(--muted); }
+.iss-passes .pass span.good { color: var(--text); }
+.iss-full { display: block; width: 100%; border-radius: .5rem; background: #000; }
+#issProgress { height: 100%; width: 0; background: var(--accent); transition: width .4s; }

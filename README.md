@@ -55,7 +55,7 @@ Bij elke push naar `main` bouwt de workflow in `.github/workflows/pages.yml` de 
 
 ### Data: RDS, vliegtuigen, schepen, P2000 en 433 MHz
 
-De app heeft onderin vijf tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart** en **Meldingen**. Een RTL-SDR luistert maar naar één frequentie tegelijk, dus er draait steeds één ding. Bovenin staat wat de dongle nu doet; tik erop om naar dat tabblad te gaan. Starten op een ander tabblad schakelt over.
+De app heeft onderin zes tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart**, **Ruimte** en **Meldingen**. Een RTL-SDR luistert maar naar één frequentie tegelijk, dus er draait steeds één ding. Bovenin staat wat de dongle nu doet; tik erop om naar dat tabblad te gaan. Starten op een ander tabblad schakelt over.
 
 - **RDS** (Radio): bij FM-radio de zendernaam, de radiotekst (vaak het nummer dat speelt), het genre en verkeersinfo.
 - **Opnemen** (Radio en Scanner): ⏺ neemt op wat je hoort. In de scanner kun je elk gesprek automatisch laten opnemen, met kanaal en tijd. Opnames staan in IndexedDB op het toestel en zijn als WAV te bewaren of te delen.
@@ -70,6 +70,13 @@ De app heeft onderin vijf tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart*
 - **433 MHz** (Meldingen): bandenspanningssensoren (TPMS) van Renault/Dacia, Citroën/Peugeot, Hyundai/Kia (VDO), Ford, Toyota en Honda/Hyundai (TRW), en thermometers van het type Nexus, Rubicson, Prologue en Alecto, knoppen/deurbellen/sensoren met EV1527 of PT2262, en KlikAanKlikUit.
 
 De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism`, `test:tpms` (de laatste drie ook met een bestand als argument). TPMS is getest op echte opnames uit rtl_433_tests (verwacht in `/tmp/r433/rtl_433_tests`, anders overgeslagen); POCSAG, ACARS en de RS41 alleen met zelfgemaakte signalen. ACARS volgt de werkwijze van acarsdec, de RS41 de beschrijving in rs1729/RS. De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
+
+### Ruimte: plaatjes van het ISS
+
+Tabblad **Ruimte** → 🧑‍🚀 ISS: wanneer het ruimtestation overkomt (met de baan langs de hemel en een 📅-knop voor je agenda), en het ontvangen van de SSTV-plaatjes die ARISS een paar keer per jaar uitzendt. In 2026 is dat op 437,550 MHz met Robot 36, eerder op 145,800 MHz met PD 120. Ook alle andere PD-modi, Robot 72, Martin en Scottie worden herkend, ook als je halverwege een plaatje invalt. De frequentie volgt de Doppler-verschuiving. Plaatjes staan in IndexedDB op het toestel.
+
+- `src/orbit.js`: baan en overkomsten (SGP4 met [satellite.js](https://github.com/shashwatak/satellite-js), MIT), baangegevens van [CelesTrak](https://celestrak.org) (hooguit eens per 12 uur opgehaald). Bedoeld voor alle satellieten. Test: `npm run test:orbit`.
+- `src/sstv/`: decoder, zender voor demo en tests. Test: `npm run test:sstv` (ruim twee minuten; `ONLY=<regex>` draait een deel). Ook nagelopen met signalen van de onafhankelijke encoder [PySSTV](https://github.com/dnet/pySSTV); nog niet met een echte uitzending van het ISS.
 
 ### DAB+ (digitale radio)
 
