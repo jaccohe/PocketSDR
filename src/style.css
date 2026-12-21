@@ -194,7 +194,9 @@ footer { padding: 1rem; }
 .rds-songs ol { list-style: none; margin: .3rem 0 0; padding: 0; display: grid; gap: .15rem; }
 .rds-songs li { display: flex; gap: .5rem; }
 .rds-songs .t { font-variant-numeric: tabular-nums; flex: none; }
-.rt-line { display: flex; gap: .4rem; align-items: baseline; justify-content: center; opacity: .55; transition: opacity .3s; }
+.rt-line { opacity: .55; transition: opacity .3s; overflow-wrap: anywhere; }
+.rt-progress { height: 2px; width: 40%; margin: .1rem auto 0; background: var(--line); border-radius: 1px; overflow: hidden; }
+.rt-progress div { height: 100%; background: var(--accent); transition: width .3s; }
 .rt-line.sending { opacity: 1; }
 .rt-flag { font-size: .62rem; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: .3rem; padding: 0 .25rem; flex: none; }
 .rt-line.sending .rt-flag { color: var(--accent); border-color: var(--accent); }

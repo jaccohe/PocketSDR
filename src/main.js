@@ -1,4 +1,4 @@
-import { liveRtPieces, mergeRt, rds, PTY_NAMES, stationGroups, rdsSignal, rtPlusGroups } from './rds.js';
+import { mergeRt, rds, PTY_NAMES, stationGroups, rdsSignal, rtPlusGroups } from './rds.js';
 import { Demodulator } from '@jtarrio/signals/demod/demodulator.js';
 import { AudioPlayer } from '@jtarrio/signals/players/audioplayer.js';
 import { getMode, modeParameters } from '@jtarrio/signals/demod/modes.js';
@@ -1010,8 +1010,9 @@ function rememberRds(hz, st) {
   if (!hz || !ps) return;
   const old = rdsCache[hz];
   // Messages from earlier visits stay, behind the ones heard now.
-  const rtList = mergeRt(st.rtList, old?.rtList ?? []);
-  const rt = st.rtList[0] || old?.rt || '';
+  const now = st.rtShown.map((x) => x.text);
+  const rtList = mergeRt([...now, ...st.rtList], old?.rtList ?? []);
+  const rt = st.rtShown[st.rtSending ?? 0]?.text || st.rtList[0] || old?.rt || '';
   if (old && old.ps === ps && old.pty === st.pty && old.pi === st.pi && old.rt === rt && (old.rtList ?? []).join('\n') === rtList.join('\n')) return;
   rdsCache[hz] = { ps, pty: st.pty, pi: st.pi, rt, rtList, songs: old?.songs ?? [], t: Date.now() };
   try {
@@ -1046,8 +1047,9 @@ function noteSong() {
 
 rds.onUpdate = () => {
   noteSong();
+  updateFoundFromRds();
   // Only a name that came in whole since tuning is trusted enough to keep.
-  if (rds.psComplete >= 1 || (rds.state.rtList.length && rdsCache[rds.tunedTo])) rememberRds(rds.tunedTo, rds.state);
+  if (rds.psComplete >= 1 || ((rds.state.rtList.length || rds.state.rtShown.length) && rdsCache[rds.tunedTo])) rememberRds(rds.tunedTo, rds.state);
   updateRds();
 };
 function updateRds() {
@@ -1061,7 +1063,7 @@ function updateRds() {
   const rtList = mergeRt(live.rtList, cached?.rtList ?? []);
   const st = { ...live, rt, ...(useCache ? { ps: cached.ps.padEnd(8), pty: live.pty ?? cached.pty, pi: live.pi ?? cached.pi } : {}) };
   const on = settings.mode === 'WBFM' && !scanning && !sweeping && !job && radio?.isPlaying();
-  const has = on && (st.ps.trim() || st.rt || rds.state.song || rds.rtLive.some((L) => L.state.some((v) => v)));
+  const has = on && (st.ps.trim() || st.rt || rds.state.song || rds.state.rtShown.length || rds.state.rtProgress !== null);
   $('rdsBadge').classList.toggle('off', !(on && live.groups > 0));
   $('rdsBox').hidden = !has;
   if (!has) return;
@@ -1108,30 +1110,35 @@ function renderSong(cached) {
 }
 
 /**
- * Radiotext as the station sends it: one line for message A and one for B,
- * piece by piece. New pieces are bright, pieces left over from the previous
- * message dim, pieces still to come dots. The line being sent now stands out.
+ * Radiotext: only whole sentences. The last two whole messages stay on
+ * screen (A and B, or the current and previous text of a station that never
+ * flips A/B); the one being sent now is bright. A new message replaces the
+ * older line only once it is complete; a thin bar shows it coming in.
  */
 function renderRadiotext(cached) {
   const box = $('rdsRt');
-  const lines = [0, 1].map((ab) => ({ ab, pieces: liveRtPieces(rds.rtLive[ab]) })).filter((l) => l.pieces.length);
+  const shown = rds.state.rtShown;
+  const lines = shown.map((x, i) => ({ text: x.text, sending: i === rds.state.rtSending }));
   if (!lines.length && cached?.rt) {
-    // Nothing received yet on this station: what it sent last time.
-    lines.push({ ab: null, pieces: [[cached.rt, 'old']] });
+    // Nothing whole received yet on this station: what it sent last time.
+    for (const t of (cached.rtList?.length ? cached.rtList : [cached.rt]).slice(0, 2)) lines.push({ text: t, sending: false });
   }
-  box.replaceChildren(
-    ...lines.map(({ ab, pieces }) => {
-      const row = document.createElement('div');
-      row.className = 'rt-line';
-      row.classList.toggle('sending', ab !== null && ab === rds.state.rtFlag);
-      if (ab !== null) row.append(Object.assign(document.createElement('span'), { className: 'rt-flag', textContent: ab ? 'B' : 'A' }));
-      const text = document.createElement('span');
-      text.className = 'rt-text';
-      for (const [t, kind] of pieces) text.append(Object.assign(document.createElement('span'), { className: kind, textContent: t }));
-      row.append(text);
-      return row;
-    }),
-  );
+  const rows = lines.map(({ text, sending }) => {
+    const row = document.createElement('div');
+    row.className = 'rt-line';
+    row.classList.toggle('sending', sending);
+    row.textContent = text;
+    return row;
+  });
+  const p = rds.state.rtProgress;
+  if (p !== null) {
+    const bar = document.createElement('div');
+    bar.className = 'rt-progress';
+    bar.title = 'Nieuwe tekst komt binnen';
+    bar.append(Object.assign(document.createElement('div'), { style: `width:${Math.round(p * 100)}%` }));
+    rows.push(bar);
+  }
+  box.replaceChildren(...rows);
 }
 
 function resetRds() {
@@ -2015,6 +2022,38 @@ function bindScanUi() {
 let finding = false;
 let findAbort = false;
 let found = [];
+// The station list of the last search stays until the next search.
+const FOUND_KEY = 'pocketsdr.found';
+function storeFound() {
+  try {
+    localStorage.setItem(FOUND_KEY, JSON.stringify({ at: Date.now(), list: found.map(({ hz, snr, db, ps, pty, pi }) => ({ hz, snr, db, ps, pty, pi })) }));
+  } catch { /* not critical */ }
+}
+function restoreFound() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FOUND_KEY) ?? 'null');
+    if (!saved?.list?.length) return;
+    found = saved.list;
+    const when = new Date(saved.at).toLocaleString('nl-NL', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    updateFoundUi(`${found.length} zenders, gezocht ${when}. Tik om te luisteren.`);
+  } catch { /* not critical */ }
+}
+
+/**
+ * While listening to a station from the list: a name that comes in (or a
+ * better one) goes straight into the list.
+ */
+function updateFoundFromRds() {
+  if (finding || !found.length || rds.psComplete < 1) return;
+  const f = found.find((x) => x.hz === rds.tunedTo);
+  if (!f) return;
+  const ps = stationPs(rds.psAll) || rds.state.ps.trim();
+  const st = rds.state;
+  if (!ps || (f.ps === ps && f.pty === st.pty && f.pi === st.pi && !f.cached)) return;
+  Object.assign(f, { ps, pty: st.pty, pi: st.pi, cached: false });
+  storeFound();
+  renderFound();
+}
 
 /** Strength of each 100 kHz FM channel from a sweep of the band, in dB above the noise. */
 async function measureFmBand() {
@@ -2178,6 +2217,7 @@ async function findStations() {
       demodulator.setVolume(settings.volume / 100);
     }
     const n = found.length;
+    storeFound();
     updateFoundUi(findAbort ? `Gestopt: ${n} zenders gevonden.` : n ? `${n} zenders gevonden. Tik om te luisteren.` : 'Geen zenders gevonden. Zit de antenne erin?', 100);
   }
 }
@@ -2427,6 +2467,7 @@ function bindUi() {
 
   $('findStations').addEventListener('click', findStations);
   $('foundSave').addEventListener('click', saveFound);
+  restoreFound();
   $('foundClose').addEventListener('click', () => {
     if (finding) findAbort = true;
     $('foundBox').hidden = true;
