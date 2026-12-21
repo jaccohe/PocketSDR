@@ -433,3 +433,21 @@ footer { padding: 1rem; }
 .sensor.stale, .tpms-list li.stale { opacity: .5; }
 .msg button.copy { display: block; margin-left: auto; }
 .tpms-list li { cursor: pointer; }
+
+.la-canvas { width: 100%; height: 170px; display: block; touch-action: none; background: rgba(0,0,0,.2); border-radius: .5rem; margin: .4rem 0; }
+.la-packets { display: flex; gap: .35rem; flex-wrap: wrap; }
+.la-packets button { font-size: .75rem; padding: .2rem .5rem; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.la-packets button.on { border-color: var(--accent); color: var(--accent); }
+.la-zoom button { min-width: 3rem; }
+.la-head { font-size: .95rem; margin: .8rem 0 .3rem; }
+.la-messages { display: grid; gap: .35rem; max-height: 40vh; overflow: auto; }
+.la-row code { display: block; font-family: ui-monospace, monospace; font-size: .8rem; word-break: break-all; line-height: 1.5; }
+.la-row code span.nib { margin-right: .3em; }
+.la-row code span.chg { color: #f0883e; font-weight: 700; }
+.la-row small { color: var(--muted); font-size: .7rem; }
+.new-list { list-style: none; margin: 0 .6rem .7rem; padding: 0; display: grid; gap: .3rem; }
+.new-list li { display: flex; gap: .6rem; align-items: baseline; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); cursor: pointer; }
+.new-list li .what { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new-list li .val { font-weight: 700; font-variant-numeric: tabular-nums; }
+.new-list li small { color: var(--muted); font-size: .7rem; }
+.ism-sec.new { border-color: var(--ok); }
