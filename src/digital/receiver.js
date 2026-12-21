@@ -57,9 +57,15 @@ const PROTOS = {
 };
 
 export class DigitalReceiver {
-  /** Events as for DmrDecoder: onCall(info), onEnd(), onVoice(frames, call). */
+  /**
+   * Events as for DmrDecoder: onCall(info), onEnd(), onVoice(frames, call).
+   * Also onActivity(active): a digital signal is (or no longer is) on the
+   * channel, even before a call could be read from it.
+   */
   constructor(events) {
     this.events = events;
+    this.active = false;
+    this.lastSync = -Infinity;
     this.rate = 1_024_000;
     this.proto = null;
     this.offset = 0;
@@ -83,6 +89,7 @@ export class DigitalReceiver {
   build() {
     if (this.decoder?.call) this.events.onEnd?.();
     this.decoder = null;
+    this.setActive(false);
     if (!this.proto) return;
     const p = PROTOS[this.proto];
     // Two steps down to about 32 kHz: a short triangle filter, then a proper low-pass.
@@ -94,11 +101,24 @@ export class DigitalReceiver {
     const sum = tri.reduce((a, b) => a + b, 0);
     this.stage1 = new Decimator(tri.map((v) => v / sum), d1);
     this.stage2 = new Decimator(makeLowPassKernel(r1, p.cutoff, 8 * d2 + 1), d2);
-    this.decoder = new p.Decoder(this.outRate, this.events);
+    this.decoder = new p.Decoder(this.outRate, {
+      ...this.events,
+      onBurst: (b) => {
+        if (b.ok !== false) this.lastSync = this.decoder.fsk.n;
+        this.events.onBurst?.(b);
+      },
+    });
+    this.lastSync = -Infinity;
     this.phase = 0;
     this.prevI = 0;
     this.prevQ = 0;
     this.fm = new Float32Array(0);
+  }
+
+  setActive(active) {
+    if (active === this.active) return;
+    this.active = active;
+    this.events.onActivity?.(active);
   }
 
   get call() {
@@ -144,6 +164,7 @@ export class DigitalReceiver {
     this.prevI = pi;
     this.prevQ = pq;
     this.decoder.push(this.fm.subarray(0, bI.length));
+    this.setActive(!!this.decoder.call || this.decoder.fsk.n - this.lastSync < this.outRate);
   }
 }
 

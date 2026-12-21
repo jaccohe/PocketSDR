@@ -56,6 +56,7 @@ const digital = new DigitalReceiver({
   onCall: (call) => onDigitalCall(call),
   onEnd: () => onDigitalCall(null),
   onVoice: (frames, call) => playDigitalVoice(frames, call),
+  onActivity: () => applyScanVolume(),
 });
 // Data decoders. Each listens to one frequency, so only one runs at a time.
 const adsb = new AdsbReceiver();
@@ -1606,10 +1607,15 @@ function loadAmbe() {
     });
 }
 
-/** FM noise off while a digital call is on; the decoded voice plays instead. */
+/**
+ * FM audio off while a digital signal is on the channel: FM-demodulated it is
+ * only noise, and the decoded voice plays instead. dPMR446 is digital only,
+ * so there the FM audio stays off.
+ */
 function applyScanVolume() {
   const vol = settings.volume / 100;
-  demodulator?.setVolume(scanning && scanner.busy && !digitalCall ? vol : 0);
+  const analog = scanning && scanner.busy && !digitalCall && !digital.active && currentPlan().id !== 'dpmr';
+  demodulator?.setVolume(analog ? vol : 0);
   voicePlayer.setVolume(vol);
 }
 
