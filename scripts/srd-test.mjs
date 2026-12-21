@@ -119,6 +119,39 @@ else {
     assert.equal(dec.sender(bad), null);
     assert.equal(dec.sender(bad).addr[0], '34:000001');
   }
+  // The thermostat of unknown make: temperatures, and other messages without.
+  {
+    const { parseHeat38, heat38Device, encodeHeat38 } = await import('../src/heat38.js');
+    const id = [0x12, 0x34, 0x56, 0xfd, 0x01];
+    const pad = (a) => [...a, ...Array(33 - a.length).fill(0)];
+    const soft = (d) => encodeHeat38(id, d).slice(32 + 50).map((x) => (x ? 1 : -1));
+    const temps = pad([0, 0, 0xff, 0xad, 0x9e, 0x07, 0x9e, 0x07, 0x7d, 0x07, 0xff, 0x7f, 0, 0, 0xff, 0x7f]);
+    const d = heat38Device(parseHeat38(soft(temps)));
+    assert.deepEqual([d.id, d.setpoint, d.temperature], ['123456FD01', 19.5, 19.2]);
+    assert.equal(heat38Device(parseHeat38(soft(pad([0, 0, 2])))).temperature, undefined);
+    const bad = soft(temps);
+    [bad[161], bad[162]] = [bad[162], bad[161]];
+    assert.equal(parseHeat38(bad), null, 'wrong check byte');
+    // And as a radio signal through the receiver, with noise.
+    const rx = receiver();
+    const bits = encodeHeat38(id, temps);
+    const N = 1 << 17;
+    const I = new Float32Array(N);
+    const Q = new Float32Array(N);
+    let ph = 0;
+    for (let n = 0; n < N; n++) {
+      const c = Math.floor((n - 40000) / (SRD_RATE / 38400));
+      const on = c >= 0 && c < bits.length;
+      if (on) ph += (2 * Math.PI * (868_280_000 - SRD_CENTER + (bits[c] ? 45_000 : -45_000))) / SRD_RATE;
+      I[n] = (on ? 0.2 * Math.cos(ph) : 0) + gauss() * 0.05;
+      Q[n] = (on ? 0.2 * Math.sin(ph) : 0) + gauss() * 0.05;
+    }
+    for (let k = 0; k < N; k += 16384) rx.receiveSamples({ I: I.subarray(k, k + 16384), Q: Q.subarray(k, k + 16384) });
+    const [dev] = [...rx.devices.values()];
+    assert.equal(rx.devices.size, 1);
+    assert.equal(dev.temperature, 19.2);
+    assert.equal(dev.frames.length, 1);
+  }
   // Signals kept as unknown before the app could read them go away, also with wrong bits; others stay.
   {
     const old = (key, ...rows) => ({ key, fsk: true, count: 9, seen: Date.now(), messages: rows.map((bits) => ({ bits })) });

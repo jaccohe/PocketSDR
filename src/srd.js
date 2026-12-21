@@ -14,6 +14,7 @@ import { FSK_MODES, decodeFsk, decodeSrdOok, encodeBresser6, encodeLacrosse, enc
 import { TC_SYNC, S_SYNC, TC_US, S_US, TC_MAX_BITS, S_MAX_BITS, decodeTC, decodeS, encodeT } from './wmbus.js';
 import { bytesOf } from './ism-protocols.js';
 import { RAMSES_US, RAMSES_SYNC, RamsesDecoder, ramsesDevices, encodeRamses } from './ramses.js';
+import { HEAT38_SYNC, heat38Burst, heat38Device } from './heat38.js';
 import { TAPO_US, TapoDecoder, tapoDevices, encodeTapo } from './tapo.js';
 
 export const SRD_RATE = 1_024_000;
@@ -46,6 +47,7 @@ const bitsOfHex = (h) => [...h].map((c) => parseInt(c, 16).toString(2).padStart(
 /** Systems the app reads: how their messages start, and what to call one that is too weak to read. */
 const FAMILIAR = [
   { system: 'tapo', hint: 'TP-Link Tapo (zwak)', starts: [bitsOfHex('332CAD4C'), bitsOfHex('332CACCD')], within: 6 },
+  { system: 'heat38', hint: 'Thermostaat (zwak)', starts: [HEAT38_SYNC], within: 140 },
   { system: 'ramses', hint: 'Honeywell of Itho (zwak)', starts: [RAMSES_SYNC], within: 140 },
 ];
 /** Which of those a row of bits belongs to; two wrong bits in the start are fine. */
@@ -196,6 +198,17 @@ export class SrdReceiver extends IsmReceiver {
       this.forget('ramses');
       return;
     }
+    const other = heat38Burst(b);
+    if (other.message) {
+      const d = heat38Device(other.message);
+      this.device(d);
+      // Kept to find out what the rest of the data means.
+      const dev = this.devices.get(`${this.prefix}${d.model}:${d.code}`);
+      dev.frames = [...(dev.frames ?? []), [Date.now(), other.message.hex]].slice(-150);
+      this.forget('heat38');
+      return;
+    }
+    if (other.weak && this.homeIds('heat38').size) return;
     if (heating.weak && this.homeIds('ramses').size) return;
     const { frame, weak } = this.tapo.burst(b);
     if (frame) {
@@ -236,7 +249,7 @@ export class SrdReceiver extends IsmReceiver {
 
   /** An FSK burst in an unknown language: list it by bit rate and sync word. */
   unknownFsk(b, hz) {
-    const u = readUnknown(b);
+    const u = readUnknown(b, 1000);
     if (!u || u.bits.length < 40) return;
     // The preamble may end one bit earlier or later: start at the first
     // two equal bits, which is where the sync word breaks the 0101 pattern.
@@ -267,7 +280,7 @@ export class SrdReceiver extends IsmReceiver {
     messages.sort((a, c) => c.last - a.last);
     messages.length = Math.min(messages.length, 30);
     const packets = [...(old?.packets ?? []), { t: now, p: u.runs.map(([a, c]) => [Math.round(a), Math.round(c)]) }].slice(-5);
-    const log = [...(old?.log ?? []), [now, msg.bits]].slice(-150);
+    const log = [...(old?.log ?? []), [now, msg.bits]].slice(-60);
     this.unknown.set(key, {
       key, fsk: true, kbit: Math.round(kbit * 10) / 10, mhz, hint: f?.hint ?? known?.[1] ?? null,
       pulses: [Math.round(u.us)], gaps: [Math.round(u.us)], n: u.runs.length,

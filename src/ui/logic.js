@@ -216,10 +216,10 @@ export function bindLogic() {
   function renderAll() {
     renderPicker();
     const p = packets[sel]?.p ?? [];
-    const rows = guessBits(p, info);
+    const rows = info ? guessBits(p, info) : [];
     $('laInfo').textContent = info
       ? `Pulsen ${info.pulses.map((v) => nl(v)).join(' / ')} µs · pauzes ${info.gaps.map((v) => nl(v)).join(' / ')} µs · ${p.length} pulsen${rows.length ? ` · ${rows[0].bits.length} bits per rij (gegokt op ${rows[0].coding}), ${rows[0].count}× herhaald` : ''}`
-      : 'Geen signaal bewaard.';
+      : messages.length ? 'Van dit apparaat bewaart de app de bits, niet de losse pulsen.' : 'Geen signaal bewaard.';
     draw();
     renderMessages();
     renderLog();
@@ -288,7 +288,12 @@ export function bindLogic() {
     log = history;
     sel = Math.max(0, packets.length - 1);
     $('laTitle').textContent = title;
-    copyText = JSON.stringify({ pocketsdr: 'ism-signal', title, ...extra, messages: msgs.map((m) => m.hex), log: history.slice(-100).map(([t, b]) => [Math.round(t / 1000), b]), packets: packets.map((x) => x.p) });
+    // FSK: the bits say it all, so leave out the pulses and name each message by
+    // its number. A chat cuts off long texts.
+    const sec = (t) => Math.round(t / 1000);
+    copyText = JSON.stringify(extra.fsk
+      ? { pocketsdr: 'ism-signal', title, ...extra, messages: msgs.map((m) => m.hex), heard: history.slice(-100).map(([t, b]) => [sec(t), msgs.findIndex((m) => m.bits === b)]).filter(([, i]) => i >= 0) }
+      : { pocketsdr: 'ism-signal', title, ...extra, messages: msgs.map((m) => m.hex), log: history.slice(-100).map(([t, b]) => [sec(t), b]), packets: packets.map((x) => x.p) });
     $('laCopy').textContent = '📋 Kopieer voor analyse';
     prepare();
     dlg.showModal();

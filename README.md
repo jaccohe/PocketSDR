@@ -124,6 +124,7 @@ src/strength.js       signaalsterkte meten, koppelen aan GPS en bewaren
 src/srd.js            868 MHz-ontvanger (twee kanalen, FSK en OOK)
 src/fsk.js            FSK-bursts vinden en bits lezen
 src/ramses.js         verwarming van Honeywell en ventilatie van Itho en Orcon
+src/heat38.js         thermostaat van onbekend merk op 868,28 MHz
 src/tapo.js           radioverbinding van TP-Link Tapo
 src/srd-protocols.js  868 MHz-weerstations en alarmsensoren
 src/wmbus.js          wireless M-Bus (gas-, water- en warmtemeters)
