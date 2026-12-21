@@ -1,21 +1,14 @@
 // ACARS: short text messages between aircraft and the ground, on VHF AM
 // (131.525 / 131.725 / 131.825 MHz in Europe). The audio is MSK at 2400 bit/s
 // (tones of 1200 and 2400 Hz); characters are 7 bits plus odd parity, sent
-// LSB first; a block ends with ETX/ETB and a CRC-16. The coherent MSK
-// demodulator follows the approach of acarsdec; no code was copied.
+// LSB first; a block ends with ETX/ETB and a CRC-16. The demodulator is in
+// acars-demod.js.
 
-import { Channelizer } from './dsp.js';
+import { AcarsChannel, crc16, withParity, SYN, SOH, STX, ETX, DEL } from './acars-demod.js';
 
 export const ACARS_FREQS = [131_525_000, 131_725_000, 131_825_000];
 export const ACARS_RATE = 1_024_000;
 export const ACARS_CENTER = 131_675_000; // all three channels in view, none on the DC spike
-const AUDIO_RATE = 12_800;
-const SYN = 0x16;
-const SOH = 0x01;
-const STX = 0x02;
-const ETX = 0x83;
-const ETB = 0x97;
-const DEL = 0x7f;
 
 /** What message labels mean (the common ones). */
 export const LABELS = {
@@ -53,22 +46,6 @@ export function icaoCallsign(flight) {
   return AIRLINES[m[1]] + m[2];
 }
 
-const parityOk = (c) => {
-  let n = 0;
-  for (let k = 0; k < 8; k++) n += (c >> k) & 1;
-  return n & 1;
-};
-
-/** CRC-16 (CCITT, reflected, initial 0) as used by ACARS. */
-export function crc16(bytes) {
-  let c = 0;
-  for (const b of bytes) {
-    c ^= b;
-    for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x8408 : c >>> 1;
-  }
-  return c;
-}
-
 /** Splits a checked block into its fields. */
 export function parseBlock(txt) {
   const s = (a, b) => String.fromCharCode(...txt.slice(a, b).map((c) => c & 0x7f));
@@ -96,142 +73,6 @@ export function parseBlock(txt) {
   return m;
 }
 
-// ---------- Demodulation ----------
-
-class AcarsChannel {
-  constructor(rate, hz, center, onBlock) {
-    this.hz = hz;
-    this.onBlock = onBlock;
-    this.chan = new Channelizer(rate, hz - center, Math.round(rate / AUDIO_RATE), 5000, 31);
-    const fs = this.chan.outRate;
-    this.fs = fs;
-    // AM: envelope, minus its average, scaled to a steady level.
-    this.dc = 0;
-    this.agc = 1e-3;
-    // MSK: VCO at 1800 Hz, bit clock tied to its phase, matched filter of a 600 Hz half cycle.
-    this.flen = Math.floor(fs / 1200) + 1;
-    this.h = Float32Array.from({ length: this.flen }, (_, i) => Math.max(0, Math.cos((2 * Math.PI * 600 * (i - (this.flen - 1) / 2)) / fs)));
-    this.bi = new Float32Array(this.flen);
-    this.bq = new Float32Array(this.flen);
-    this.idx = 0;
-    this.phi = 0;
-    this.clk = 0;
-    this.df = 0;
-    this.state = 0; // MSK sub-symbol 0..3
-    this.reset();
-    this.out = (i, q) => this.sample(Math.sqrt(i * i + q * q));
-  }
-
-  reset() {
-    this.mode = 'syn';
-    this.bits = 0;
-    this.need = 1;
-    this.byte = 0;
-    this.txt = [];
-    this.perr = 0;
-    this.df = 0;
-  }
-
-  sample(env) {
-    this.dc += (env - this.dc) * 0.002;
-    const a = env - this.dc;
-    this.agc += (Math.abs(a) - this.agc) * 0.001;
-    const x = a / (this.agc + 1e-9);
-    const s = (2 * Math.PI * 1800) / this.fs + this.df;
-    this.phi += s;
-    if (this.phi >= 2 * Math.PI) this.phi -= 2 * Math.PI;
-    this.bi[this.idx] = x * Math.cos(this.phi);
-    this.bq[this.idx] = -x * Math.sin(this.phi);
-    this.idx = (this.idx + 1) % this.flen;
-    this.clk += s;
-    if (this.clk < (3 * Math.PI) / 2 - s / 2) return;
-    this.clk -= (3 * Math.PI) / 2;
-    let vr = 0;
-    let vi = 0;
-    for (let j = 0; j < this.flen; j++) {
-      const k = (j + this.idx) % this.flen;
-      vr += this.h[j] * this.bi[k];
-      vi += this.h[j] * this.bq[k];
-    }
-    const lvl = Math.hypot(vr, vi) + 1e-9;
-    vr /= lvl;
-    vi /= lvl;
-    let vo;
-    let dphi;
-    if (this.state & 1) {
-      vo = vi;
-      dphi = vo >= 0 ? -vr : vr;
-    } else {
-      vo = vr;
-      dphi = vo >= 0 ? vi : -vi;
-    }
-    this.bit(this.state & 2 ? -vo : vo);
-    this.state = (this.state + 1) & 3;
-    this.df = 0.52 * this.df + 0.48 * 38e-4 * dphi;
-  }
-
-  bit(v) {
-    this.byte = (this.byte >> 1) | (v > 0 ? 0x80 : 0);
-    if (--this.need > 0) return;
-    const r = this.byte;
-    this.need = 8;
-    switch (this.mode) {
-      case 'syn':
-        if (r === SYN) this.mode = 'syn2';
-        else if (r === (~SYN & 0xff)) {
-          this.state ^= 2;
-          this.mode = 'syn2';
-        } else this.need = 1;
-        return;
-      case 'syn2':
-        if (r === SYN) this.mode = 'soh';
-        else if (r === (~SYN & 0xff)) this.state ^= 2;
-        else this.restart();
-        return;
-      case 'soh':
-        if (r === SOH) {
-          this.mode = 'txt';
-          this.txt = [];
-          this.perr = 0;
-        } else this.restart();
-        return;
-      case 'txt':
-        this.txt.push(r);
-        if (!parityOk(r) && ++this.perr > 2) {
-          this.restart();
-          return;
-        }
-        if (r === ETX || r === ETB) this.mode = 'crc1';
-        else if (this.txt.length > 240) this.restart();
-        return;
-      case 'crc1':
-        this.crc1 = r;
-        this.mode = 'crc2';
-        return;
-      case 'crc2':
-        this.finish(r);
-        this.restart();
-        return;
-      default:
-        this.restart();
-    }
-  }
-
-  restart() {
-    this.mode = 'syn';
-    this.need = 1;
-    this.df = 0;
-  }
-
-  finish(crc2) {
-    const t = this.txt;
-    if (t.length < 13) return;
-    if (crc16([...t, this.crc1, crc2]) !== 0) return; // (no repair of bit errors yet)
-    if (!t.every(parityOk)) return;
-    this.onBlock({ ...parseBlock(t), freq: this.hz });
-  }
-}
-
 /** Sample receiver: ACARS on all channels in the dongle's view. */
 export class AcarsReceiver {
   constructor() {
@@ -256,13 +97,16 @@ export class AcarsReceiver {
   }
 
   stop() {
+    // A block that has just come in may still be waiting to be decoded.
+    if (this.active) for (const c of this.channels ?? []) c.flush();
+    this.channels = null;
     this.active = false;
   }
 
   receiveSamples(block) {
     if (!this.active || Math.abs(this.rate - ACARS_RATE) > 1000) return;
-    this.channels ??= this.freqs.filter((f) => Math.abs(f - this.center) < this.rate * 0.42).map((hz) => new AcarsChannel(this.rate, hz, this.center, (m) => this.message(m)));
-    for (const c of this.channels) c.chan.process(block.I, block.Q, c.out);
+    this.channels ??= this.freqs.filter((f) => Math.abs(f - this.center) < this.rate * 0.42).map((hz) => new AcarsChannel(this.rate, hz - this.center, (txt) => this.message({ ...parseBlock(txt), freq: hz })));
+    for (const c of this.channels) c.process(block.I, block.Q);
   }
 
   message(m) {
@@ -273,8 +117,6 @@ export class AcarsReceiver {
 }
 
 // ---------- Encoder (demo and tests) ----------
-
-const withParity = (c) => (parityOk(c & 0x7f) ? c & 0x7f : (c & 0x7f) | 0x80);
 
 /** Bytes of one ACARS block, from the pre-key to DEL. */
 export function acarsBytes({ mode = '2', reg, ack = '\x15', label, bid, msn = '', flight = '', text = '' }) {
@@ -306,7 +148,7 @@ export function acarsBits(bytes) {
 }
 
 /**
- * MSK audio for these bits: the inverse of the demodulator above. At bit k
+ * MSK audio for these bits: the inverse of the demodulator. At bit k
  * the phase against an 1800 Hz carrier is on the real (even k) or imaginary
  * (odd k) axis, its sign given by the bit; in between it moves linearly.
  */
