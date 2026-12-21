@@ -18,8 +18,7 @@ console.log('B:', line(d.rtLive[1]));
 // A changes: the rest of A shows as left over until overwritten.
 const C = 'Nu: Doe Maar - Smoorverliefd';
 const g = rt(C, 0);
-d.handleGroup(...g[0]);
-d.handleGroup(...g[1]);
+for (const x of [g[0], g[1], g[0], g[1]]) d.handleGroup(...x);
 console.log('A na 2 stukjes nieuw:', line(d.rtLive[0]));
 ok &&= line(d.rtLive[0]).startsWith('[old:Nu: ]Doe [old:');
 for (const x of g) d.handleGroup(...x);
@@ -38,6 +37,26 @@ ok &&= line(d.rtLive[0]) === C && line(d.rtLive[1]) === B;
   send('CARLI & JOHN - BEWAAR JE KUSSEN                       ga met MIJ');
   console.log('Tukker:', line(e.rtLive[0]));
   ok &&= line(e.rtLive[0]) === 'CARLI & JOHN - BEWAAR JE KUSSEN  [old:ga met MIJ]';
+}
+
+// Weak signal: one damaged reception of a piece never replaces the right text.
+{
+  const e = new RdsDecoder();
+  const T = 'Simone FM - Echte Radio! - www.simonefm.nl';
+  const g = rt(T, 0);
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  let bad = 0;
+  for (let r = 0; r < 8; r++) {
+    for (const x of g) {
+      const h = [...x];
+      if (r > 1 && rnd() < 0.15) h[3] ^= 1 << Math.floor(rnd() * 16); // a wrong character
+      e.handleGroup(...h);
+      if (r > 1 && line(e.rtLive[0]) !== T) bad++;
+    }
+  }
+  console.log('zwak signaal:', line(e.rtLive[0]), 'fout getoond:', bad);
+  ok &&= bad === 0;
 }
 
 // RT+: artist and title out of the radiotext.
