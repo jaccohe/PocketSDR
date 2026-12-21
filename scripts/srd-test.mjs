@@ -1,0 +1,119 @@
+// 868 MHz test. With .cu8 files whose name holds frequency and rate (as in
+// rtl_433_tests: g001_868.3M_1000k.cu8): moves each to where the dongle would
+// see it (1.024 MS/s around 868.62 MHz), sends it through the full receiver
+// and compares with the .json next to it. Without files: self-made signals.
+// Env: NOISE=0.05 adds noise, HZ=868300000 puts the recording there.
+import { readFileSync, existsSync } from 'node:fs';
+import { SrdReceiver, srdDemo, SRD_RATE, SRD_CENTER, SRD_LOW, SRD_METER } from '../src/srd.js';
+
+const files = process.argv.slice(2);
+const noise = Number(process.env.NOISE ?? 0);
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+
+function receiver() {
+  const rx = new SrdReceiver();
+  rx.setSampleRate(SRD_RATE);
+  rx.start();
+  return rx;
+}
+
+if (files.length) {
+  let hit = 0;
+  let total = 0;
+  for (const f of files) {
+    const m = f.match(/_([\d.]+)M_(\d+)k/);
+    const rate = m ? Number(m[2]) * 1000 : 250_000;
+    let hz = m ? Number(m[1]) * 1e6 : SRD_LOW;
+    // Recordings of other regions' versions, or without a frequency.
+    if (hz < 868e6 || hz > 869.2e6) hz = /m-?_?bus/.test(f) ? SRD_METER : SRD_LOW;
+    if (process.env.HZ) hz = Number(process.env.HZ);
+    const raw = readFileSync(f);
+    const n = raw.length >> 1;
+    const lead = Math.round(SRD_RATE * 0.05);
+    const N = lead * 2 + Math.floor((n * SRD_RATE) / rate);
+    const I = new Float32Array(N);
+    const Q = new Float32Array(N);
+    let di = 0;
+    let dq = 0;
+    for (let i = 0; i < raw.length; i += 2) {
+      di += raw[i];
+      dq += raw[i + 1];
+    }
+    di /= n;
+    dq /= n;
+    const w = (2 * Math.PI * (hz - SRD_CENTER)) / SRD_RATE;
+    const s = noise || 0.004;
+    for (let k = 0; k < N; k++) {
+      I[k] = gauss() * s;
+      Q[k] = gauss() * s;
+      const x = ((k - lead) * rate) / SRD_RATE;
+      const j = Math.floor(x);
+      if (j < 0 || j + 1 >= n) continue;
+      const a = x - j;
+      const i = ((raw[2 * j] * (1 - a) + raw[2 * j + 2] * a) - di) / 128;
+      const q = ((raw[2 * j + 1] * (1 - a) + raw[2 * j + 3] * a) - dq) / 128;
+      const c = Math.cos(w * k);
+      const d = Math.sin(w * k);
+      I[k] += i * c - q * d;
+      Q[k] += i * d + q * c;
+    }
+    const rx = receiver();
+    const found = [];
+    rx.onDevice = (d) => {
+      const { packet, history, key, seen, count, first, ...r } = d;
+      found.push(r);
+    };
+    for (let k = 0; k < N; k += 16384) rx.receiveSamples({ I: I.subarray(k, k + 16384), Q: Q.subarray(k, k + 16384) });
+    const jf = f.replace(/cu8$/, 'json');
+    const want = existsSync(jf) ? readFileSync(jf, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+    total++;
+    if (found.length) hit++;
+    const u = [...rx.unknown.values()].map((x) => (x.fsk ? `${x.kbit}kbit ${x.hint ?? ''} ${x.rows[0].hex.slice(0, 24)}` : `ook ${x.pulses}/${x.gaps}`));
+    console.log(`${f.split('/').slice(-3).join('/')}\n   got  ${found.map((d) => JSON.stringify(d)).join('\n        ') || `nothing (${rx.stats.bursts} bursts, ${rx.stats.packets} ook; ${u.join(' | ')})`}`);
+    const w1 = want.map(({ time, mic, mod, freq1, freq2, rssi, snr, noise: _, ...r }) => JSON.stringify(r).slice(0, 420));
+    console.log(`   want ${[...new Set(w1)].join('\n        ') || '-'}`);
+  }
+  console.log(`${hit} of ${total} files decoded`);
+}
+else {
+  const { default: assert } = await import('node:assert/strict');
+  const { readRecords } = await import('../src/wmbus.js');
+  // Data records: volume in litres (BCD), last month's volume (skipped), flow temperature, an error code.
+  assert.deepEqual(readRecords(Uint8Array.from([0x2f, 0x2f, 0x0c, 0x13, 0x10, 0x23, 0x48, 0x00, 0x4c, 0x13, 0x99, 0x99, 0x99, 0x00, 0x02, 0x5a, 0x73, 0x00, 0x0a, 0x5e, 0xee, 0xee])), { volume: 482.31, flowTemp: 11.5 });
+  assert.deepEqual(readRecords(Uint8Array.from([0x04, 0x06, 0xd2, 0x04, 0x00, 0x00, 0x02, 0x2b, 0xf6, 0xff])), { energy: 1234, power: -10 });
+  assert.deepEqual(readRecords(Uint8Array.from([0x0c, 0x13, 0x10])), {}, 'cut off');
+  // The demo through the whole receiver, clean and with noise.
+  for (const s of [0.01, 0.08]) {
+    const rx = receiver();
+    const gen = srdDemo(0.2);
+    const N = 32768;
+    const I = new Float32Array(N);
+    const Q = new Float32Array(N);
+    let busy = 0;
+    const secs = 28;
+    for (let k = 0; k * N < SRD_RATE * secs; k++) {
+      gen(k * N, SRD_RATE, SRD_CENTER, I, Q);
+      for (let i = 0; i < N; i++) {
+        I[i] += gauss() * s + 0.05; // and the dongle's DC spike
+        Q[i] += gauss() * s;
+      }
+      const t = performance.now();
+      rx.receiveSamples({ I, Q });
+      busy += performance.now() - t;
+    }
+    const d = [...rx.devices.values()];
+    const get = (re) => d.find((x) => re.test(x.key));
+    assert.equal(d.length, 5, `five devices at noise ${s}: ${d.map((x) => x.key)}`);
+    const station = get(/Bresser 6/);
+    assert.ok(Math.abs(station.temperature - 6.4) < 1.2 && station.rain === 312.4 && station.humidity === 84 && station.windDir === 225, 'weather station');
+    assert.ok(get(/TX29/).temperature < -17, 'below zero');
+    assert.equal(get(/Olympia/).id, '4C21A7');
+    const water = get(/meter:Diehl/);
+    assert.equal(water.id, '61742035');
+    assert.ok(water.values.volume >= 482.31 && water.values.flowTemp === 11.5 && !water.encrypted);
+    assert.ok(get(/Flonidan/).encrypted && !get(/Flonidan/).values, 'encrypted meter');
+    assert.equal([...rx.unknown.values()].filter((u) => u.count > 1).length, 0, 'no ghosts');
+    console.log(`noise ${s}: ${d.length} devices, ${rx.stats.bursts} bursts, ${Math.round(busy / secs / 10)}% of one core`);
+  }
+  console.log('868 MHz OK');
+}
