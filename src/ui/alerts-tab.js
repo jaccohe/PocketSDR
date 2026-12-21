@@ -671,9 +671,16 @@ export function bindAlertsTab(app) {
     return `${t.toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} °C`;
   }
 
+  function showRaw(d) {
+    const box = $('ismDlgRawBox');
+    box.hidden = !d.raw;
+    if (d.raw) $('ismDlgRaw').textContent = d.raw.replace(/(..)(?=(..)+$)/g, '$1 ');
+  }
+
   function renderSensor() {
     const d = cur.rx.devices.get(openKey);
     if (!d) return;
+    showRaw(d);
     if (cur === BANDS.srd) {
       renderSrd(d);
       return;

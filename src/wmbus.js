@@ -207,7 +207,11 @@ export function readRecords(b) {
 const ELL = { 0x8c: 2, 0x8d: 8, 0x8e: 10, 0x8f: 16 };
 
 // The security mode in a wireless M-Bus header names the cipher.
-const WMBUS_CIPHER = { 1: 'AES-128 (modus 1)', 4: 'DES', 5: 'AES-128', 7: 'AES-128', 13: 'AES-128 (TLS)' };
+const WMBUS_CIPHER = {
+  2: 'DES', 3: 'DES-CBC', 4: 'AES-128-CBC', 5: 'AES-128-CBC', 7: 'AES-128 (met sleutelafleiding)',
+  8: 'AES-128-CTR', 9: 'AES-128-GCM', 10: 'AES-128-CBC', 13: 'AES-128 (TLS)',
+};
+const cipherName = (mode) => (mode ? WMBUS_CIPHER[mode] ?? `versleuteld (modus ${mode})` : null);
 
 /** What comes after the address: { encrypted } or { values }, or nothing we know. */
 function application(b) {
@@ -216,7 +220,7 @@ function application(b) {
     const ci = b[p];
     if (ELL[ci]) {
       const sn = ci === 0x8d ? p + 3 : ci === 0x8f ? p + 11 : 0;
-      if (sn && b[sn + 3] >> 5) return { encrypted: true, cipher: WMBUS_CIPHER[(b[sn + 3] >> 5) & 7] };
+      if (sn && b[sn + 3] >> 5) return { encrypted: true, cipher: cipherName((b[sn + 3] >> 5) & 7) };
       p += 1 + ELL[ci];
     } else if (ci === 0x90) p += 2 + b[p + 1];
     else if (ci === 0x7a || ci === 0x72) {
@@ -226,7 +230,7 @@ function application(b) {
       // The meter behind a radio module has its own address in the long header.
       const inner = long ? b.subarray(p + 1, p + 9) : null;
       const mode = b[cw + 1] & 0x1f;
-      return { inner, encrypted: mode !== 0, cipher: WMBUS_CIPHER[mode], values: mode ? undefined : readRecords(b.subarray(cw + 2)) };
+      return { inner, encrypted: mode !== 0, cipher: cipherName(mode), values: mode ? undefined : readRecords(b.subarray(cw + 2)) };
     } else if (ci === 0x78) return { encrypted: false, values: readRecords(b.subarray(p + 1)) };
     else return {};
   }
@@ -241,6 +245,7 @@ const serial = (b, p) => [3, 2, 1, 0].map((i) => b[p + i].toString(16).padStart(
 
 /** One telegram (CRCs removed) to a meter reading. */
 export function parseTelegram(b, mode, complete = true) {
+  const raw = [...b].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
   if (b[2] === 0xff && b[3] === 0x03) return null; // KNX home automation, not a meter
   let code = maker(b[2], b[3]);
   if (!/^[A-Z]{3}$/.test(code)) return null;
@@ -257,7 +262,7 @@ export function parseTelegram(b, mode, complete = true) {
   }
   const [name, icon] = TYPES[type] ?? ['Meter', '📟'];
   return {
-    kind: 'meter', model: name, icon, id, maker: MAKERS[code] ?? code, mode, type,
+    kind: 'meter', model: name, icon, id, maker: MAKERS[code] ?? code, mode, type, raw,
     ...(app.encrypted === undefined ? {} : { encrypted: app.encrypted }),
     ...(app.encrypted && app.cipher ? { cipher: app.cipher } : {}),
     ...(app.values && Object.keys(app.values).length ? { values: app.values } : {}),
