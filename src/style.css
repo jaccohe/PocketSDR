@@ -432,3 +432,4 @@ footer { padding: 1rem; }
 .sensor .name { color: var(--text); font-size: .9rem; }
 .sensor.stale, .tpms-list li.stale { opacity: .5; }
 .msg button.copy { display: block; margin-left: auto; }
+.tpms-list li { cursor: pointer; }
