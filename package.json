@@ -21,7 +21,8 @@
     "test:tpms": "node scripts/tpms-test.mjs",
     "test:sonde": "node scripts/sonde-test.mjs",
     "test:acars": "node scripts/acars-test.mjs",
-    "test:sweep": "node scripts/sweep-test.mjs"
+    "test:sweep": "node scripts/sweep-test.mjs",
+    "test:strength": "node scripts/strength-test.mjs"
   },
   "dependencies": {
     "@jtarrio/signals": "^0.10.2",
