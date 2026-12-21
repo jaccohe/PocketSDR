@@ -174,7 +174,7 @@ export function ramsesDevices(m) {
   const from = m.addr[0];
   if (m.partial) {
     const model = TYPES[from.slice(0, 2)];
-    return model ? [{ kind: 'home', system: 'ramses', model, id: from, code: from, ...(m.secure ? { encrypted: true } : {}) }] : [];
+    return model ? [{ kind: 'home', system: 'ramses', model, id: from, code: from, ...(m.secure ? { encrypted: true, cipher: 'AES-128' } : {}) }] : [];
   }
   const text = m.secure || m.verb === 'RQ' ? null : remoteText(m);
   if (text) return [{ kind: 'button', model: 'Ventilatieknop', id: from, code: from, state: text, text }];
@@ -185,7 +185,7 @@ export function ramsesDevices(m) {
     // A controller reports about its zones, three bytes each.
     const zones = from.startsWith('01:') && ['30C9', '2309'].includes(m.code) && !m.secure && m.verb !== 'RQ' && m.data.length % 3 === 0;
     const named = from.startsWith('01:') && m.code === '0004' && !m.secure && m.verb !== 'RQ' && m.data.length === 22 && m.data[2] !== 0x7f;
-    out.push({ ...base, ...(m.secure ? { encrypted: true } : zones || named || m.verb === 'RQ' ? {} : strip(readings(m))) });
+    out.push({ ...base, ...(m.secure ? { encrypted: true, cipher: 'AES-128' } : zones || named || m.verb === 'RQ' ? {} : strip(readings(m))) });
     const zone = (z) => ({ kind: 'home', system: 'ramses', model: `Zone ${z + 1}`, id: `${from}/${z + 1}`, code: `${from}/${z + 1}` });
     if (zones) {
       for (let i = 0; i < m.data.length; i += 3) {

@@ -296,6 +296,7 @@ export function bindAlertsTab(app) {
   function homeDetails(d) {
     const main = HOME_COLS.flat().find((k) => d[k] !== undefined);
     return [
+      d.encrypted && (d.cipher ?? 'versleuteld'),
       ...Object.entries(HOME_LABELS).filter(([k]) => k !== main && d[k] !== undefined).map(([k, [label, unit]]) => `${label.toLowerCase()} ${num(d[k])}${unit}`),
       d.window !== undefined && main && (d.window ? 'raam open' : 'raam dicht'),
       d.battery === false && 'batterij bijna leeg',
@@ -442,7 +443,7 @@ export function bindAlertsTab(app) {
       val.className = main ? 'bar' : 'locked';
       val.textContent = main ? `${num(main.v, main.digits)} ${main.unit}` : d.encrypted ? '🔒 versleuteld' : 'stand onbekend';
       const meta = document.createElement('small');
-      meta.textContent = `${d.maker} · nr. ${d.id} · ${ago(d.seen)} · ${d.count}×`;
+      meta.textContent = [`${d.maker} · nr. ${d.id}`, d.encrypted && (d.cipher ?? 'versleuteld'), `${ago(d.seen)} · ${d.count}×`].filter(Boolean).join(' · ');
       li.append(name, val, meta);
       ml.append(li);
     }
@@ -776,10 +777,10 @@ export function bindAlertsTab(app) {
     if (!m && d.system === 'heat38') st = 'De app leest dit apparaat, maar er kwam nog geen bericht met temperaturen.';
     else if (!m && d.kind === 'home' && d.system === 'ramses') {
       st = d.encrypted
-        ? 'De nieuwste Honeywell-regelaars versleutelen hun metingen. Je ziet dat het apparaat er is en wanneer het zendt.'
+        ? `De nieuwste Honeywell-regelaars versleutelen hun metingen${d.cipher ? ` met ${d.cipher}` : ''}. Je ziet dat het apparaat er is en wanneer het zendt.`
         : 'Dit apparaat is gehoord, maar er kwam nog geen meting binnen.';
-    } else if (!m && d.kind === 'home') st = 'Deze berichten zijn versleuteld. Je ziet dat het apparaat er is en wanneer het zendt, niet wat het meet. Vergelijk het adres met het MAC-adres in de Tapo-app om te zien of het van jou is.';
-    else if (!m) st = d.encrypted ? 'Deze meter versleutelt zijn stand. Alleen de eigenaar en de netbeheerder kunnen hem lezen.' : 'Deze meter zendt geen stand die de app kan lezen.';
+    } else if (!m && d.kind === 'home') st = `Deze berichten zijn versleuteld${d.cipher ? ` met ${d.cipher}` : ''}. Je ziet dat het apparaat er is en wanneer het zendt, niet wat het meet. Vergelijk het adres met het MAC-adres in de Tapo-app om te zien of het van jou is.`;
+    else if (!m) st = d.encrypted ? `Deze meter versleutelt zijn stand${d.cipher ? ` met ${d.cipher}` : ''}. Alleen de eigenaar en de netbeheerder kunnen hem lezen.` : 'Deze meter zendt geen stand die de app kan lezen.';
     else if (pts.length && m.total) st = `Nu ${f(vs[vs.length - 1])} · in deze periode ${f(Math.max(0, vs[vs.length - 1] - vs[0]))} erbij`;
     else if (pts.length) st = `Laatste ${f(vs[vs.length - 1])} · laagste ${f(Math.min(...vs))} · hoogste ${f(Math.max(...vs))}`;
     if (m?.id === 'w' && d.gust !== undefined) st += ` · windstoten nu ${num(d.gust)} km/h`;

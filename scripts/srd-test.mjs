@@ -189,7 +189,8 @@ else {
     const water = get(/meter:Diehl/);
     assert.equal(water.id, '61742035');
     assert.ok(water.values.volume >= 482.31 && water.values.flowTemp === 11.5 && !water.encrypted);
-    assert.ok(get(/Flonidan/).encrypted && !get(/Flonidan/).values, 'encrypted meter');
+    assert.ok(get(/Flonidan/).encrypted && !get(/Flonidan/).values && get(/Flonidan/).cipher === 'AES-128', 'encrypted meter');
+    assert.equal(get(/Tapo:BC:07:1D:00:00:02/).cipher, 'AES-128');
     assert.ok(get(/Tapo:BC:07:1D:00:00:01/).beacon && !get(/Tapo:BC:07:1D:00:00:02/).beacon, 'Tapo hub and sensor');
     assert.ok(Math.abs(get(/Zone 1:01:/).temperature - 20.4) < 0.5 && get(/Zone 2:01:/).temperature === 17.8, 'heating zones');
     assert.equal(get(/Ventilatieknop/).text, 'Ventilatie: stand 3 (middel)');

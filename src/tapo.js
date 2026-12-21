@@ -104,7 +104,7 @@ export class TapoDecoder {
 /** The devices in a frame, for the list. */
 export function tapoDevices(f) {
   return f.addresses.map((id) => ({
-    kind: 'home', system: 'tapo', model: 'TP-Link Tapo', id, code: id, encrypted: true,
+    kind: 'home', system: 'tapo', model: 'TP-Link Tapo', id, code: id, encrypted: true, cipher: 'AES-128',
     ...(f.control === 0 ? { beacon: true } : {}),
   }));
 }
