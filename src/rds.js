@@ -15,6 +15,10 @@ import { registerDemod } from '@jtarrio/signals/demod/modes.js';
 import { DemodWBFM, ConfigWBFM } from '@jtarrio/signals/demod/demod-wbfm.js';
 
 const SYMBOL_RATE = 1187.5;
+// RT+ application id (in group 3A) and its content types for the song.
+const RT_PLUS_AID = 0x4bd7;
+const RTP_TITLE = 1;
+const RTP_ARTIST = 4;
 const POLY = 0x5b9; // x^10 + x^8 + x^7 + x^5 + x^4 + x^3 + 1
 const OFFSETS = { A: 0x0fc, B: 0x198, C: 0x168, Cp: 0x350, D: 0x1b4 };
 const NEXT = { A: 'B', B: 'C', C: 'D', Cp: 'D', D: 'A' };
@@ -50,6 +54,7 @@ function emptyState() {
     rt: '', // radiotext: the last complete message (or the one coming in, until one is complete)
     rtList: [], // the last few different complete messages, newest first
     rtFlag: null, // 0 (A) or 1 (B): the message the station is sending now
+    song: null, // from RT+: { artist, title, running } of what's playing, or null
     pty: null,
     tp: false,
     ta: false,
@@ -68,6 +73,8 @@ function liveRt() {
     n: 4, // characters per piece (2 for version B groups)
     chars: Array(64).fill(' '),
     state: Array(16).fill(0), // per piece: 0 not received, 1 left over from the previous message, 2 new
+    gen: 0, // counts the messages seen in this buffer
+    genOf: Array(16).fill(-1), // per piece: the message it was received for
     end: -1, // end-of-message mark in the new message, if received
     endOld: -1,
     at: 0,
@@ -83,14 +90,35 @@ export function liveRtPieces(L) {
   const end = L.end >= 0 ? L.end : L.state.some((v) => v === 1) && L.endOld >= 0 ? L.endOld : 16 * L.n;
   // Without an end mark: stop after the last piece that came in.
   const last = L.end >= 0 || L.endOld >= 0 ? Math.ceil(end / L.n) : L.state.findLastIndex((v) => v) + 1;
-  const out = [];
+  const chars = [];
+  const kinds = [];
   for (let seg = 0; seg < Math.min(16, last); seg++) {
     const from = seg * L.n;
     const to = Math.min(from + L.n, end);
     if (to <= from) break;
     const kind = ['missing', 'old', 'new'][L.state[seg]];
-    out.push([kind === 'missing' ? '·'.repeat(to - from) : L.chars.slice(from, to).join(''), kind]);
+    for (let i = from; i < to; i++) {
+      chars.push(kind === 'missing' ? '·' : L.chars[i]);
+      kinds.push(kind);
+    }
   }
+  // Some stations (Tukker FM) send a shorter text without an end mark and
+  // without clearing the rest: after a wide gap of spaces, what follows is
+  // left over from an earlier text. Show it as left over, behind a short gap.
+  const text = chars.join('');
+  const gap = text.search(/ {4,}\S/);
+  if (gap >= 0) {
+    const rest = gap + text.slice(gap).search(/\S/);
+    for (let i = rest; i < kinds.length; i++) if (kinds[i] === 'new') kinds[i] = 'old';
+    chars.splice(gap + 2, rest - gap - 2);
+    kinds.splice(gap + 2, rest - gap - 2);
+  }
+  // Runs of the same kind.
+  const out = [];
+  chars.forEach((ch, i) => {
+    if (out.length && out.at(-1)[1] === kinds[i]) out.at(-1)[0] += ch;
+    else out.push([ch, kinds[i]]);
+  });
   return out;
 }
 
@@ -127,6 +155,8 @@ export class RdsDecoder {
     this.rtCand = Array(16).fill(null); // per segment: last received value not yet confirmed
     // Live view of both radiotext messages (flag A and flag B), piece by piece.
     this.rtLive = [liveRt(), liveRt()];
+    this.rtPlusGroup = null; // group type code (type << 1 | version) that carries RT+
+    this.rtPlusTags = null; // last RT+ tags: { flag, running, tags: [[type, start, len]] }
     this.rtSeen = 0;
     this.rtAb = -1;
     this.reg = 0;
@@ -343,6 +373,16 @@ export class RdsDecoder {
     if (versionB && c !== null && c !== undefined) this.votePi(c);
     this.set('tp', !!((b >> 10) & 1));
     this.set('pty', (b >> 5) & 31);
+    const code = (type << 1) | versionB;
+    if (type === 3 && !versionB && d === RT_PLUS_AID) {
+      // Group 3A announces an open data application; RT+ names the group it uses.
+      this.rtPlusGroup = b & 31;
+      return;
+    }
+    if (this.rtPlusGroup !== null && code === this.rtPlusGroup && type !== 0 && type !== 2) {
+      if (c !== null && c !== undefined && d !== null && d !== undefined) this.handleRtPlus(b, c, d);
+      return;
+    }
     if (type === 0) {
       this.set('ta', !!((b >> 4) & 1));
       const seg = b & 3;
@@ -429,6 +469,45 @@ export class RdsDecoder {
     }
   }
 
+  /**
+   * RT+ (RadioText Plus): two tags that say which part of the radiotext is
+   * e.g. the artist and which the title. The text itself comes in group 2.
+   */
+  handleRtPlus(b, c, d) {
+    const running = !!((b >> 3) & 1);
+    const tags = [
+      [((b & 7) << 3) | (c >> 13), (c >> 7) & 63, (c >> 1) & 63],
+      [((c & 1) << 5) | (d >> 11), (d >> 5) & 63, d & 31],
+    ].filter(([t]) => t !== 0);
+    this.rtPlusTags = { flag: this.rtAb, running, tags };
+    this.applyRtPlus();
+  }
+
+  /** Reads artist and title out of the radiotext once the tagged pieces are in. */
+  applyRtPlus() {
+    const T = this.rtPlusTags;
+    if (!T || T.flag === -1) return;
+    const L = this.rtLive[T.flag];
+    const get = (type) => {
+      const tag = T.tags.find(([t]) => t === type);
+      if (!tag) return null;
+      const [, start, len] = tag;
+      const end = start + len + 1; // the length marker counts the extra characters
+      for (let i = start; i < end; i++) if (L.state[Math.floor(i / L.n)] !== 2) return undefined; // not in yet
+      return L.chars.slice(start, end).join('').replace(/\r.*$/, '').trim() || null;
+    };
+    const title = get(RTP_TITLE);
+    const artist = get(RTP_ARTIST);
+    if (title === undefined || artist === undefined || (!title && !artist)) {
+      if (!T.running && this.state.song?.running) this.set('song', { ...this.state.song, running: false });
+      return;
+    }
+    const s = this.state.song;
+    if (!s || s.title !== title || s.artist !== artist || s.running !== T.running) {
+      this.set('song', { artist: artist ?? '', title: title ?? '', running: T.running });
+    }
+  }
+
   /** Puts a radiotext piece straight into the live buffer of its flag. */
   liveRtGroup(ab, seg, words, versionB) {
     const L = this.rtLive[ab];
@@ -443,7 +522,11 @@ export class RdsDecoder {
       const i = seg * n + k * 2 + j;
       return L.chars[i] !== (ch === 0x0d ? '\r' : rdsChar(ch));
     }));
-    if (changed && L.state[seg]) {
+    // Pieces after the first changed one belong to the same new message: only
+    // a piece that already came in for the current message and now differs
+    // starts yet another one.
+    if (changed && L.state[seg] && L.genOf[seg] === L.gen) {
+      L.gen++;
       L.state = L.state.map((v) => (v ? 1 : 0));
       L.endOld = L.end >= 0 ? L.end : L.endOld;
       L.end = -1;
@@ -456,10 +539,14 @@ export class RdsDecoder {
         else if (L.end === i) L.end = -1;
       }
     });
-    if (words.some((w) => w !== null && w !== undefined)) L.state[seg] = 2;
+    if (words.every((w) => w !== null && w !== undefined)) {
+      L.state[seg] = 2;
+      L.genOf[seg] = L.gen;
+    } // half a piece stays to-do
     L.at = Date.now();
     this.state.rtFlag = ab;
     this.changed = true;
+    if (this.rtPlusTags?.flag === ab) this.applyRtPlus();
   }
 
   votePi(pi) {
@@ -552,6 +639,24 @@ export function stationGroups(pi, ps, rt, pty = 10) {
     }
   }
   return groups;
+}
+
+/**
+ * RT+ groups for the demo and tests: group 3A announcing RT+ in group 11A,
+ * and an 11A group tagging artist and title (start, length) in the radiotext.
+ */
+export function rtPlusGroups(pi, artist, title, running = true) {
+  const g11 = (11 << 12) | (0 << 11);
+  const [as, al] = artist;
+  const [ts, tl] = title;
+  // Tag 1: title (type 1); tag 2: artist (type 4).
+  const b = g11 | (running ? 1 << 3 : 0) | (RTP_TITLE >> 3);
+  const c = ((RTP_TITLE & 7) << 13) | (ts << 7) | ((tl - 1) << 1) | (RTP_ARTIST >> 5);
+  const d = ((RTP_ARTIST & 31) << 11) | (as << 5) | (al - 1);
+  return [
+    [pi, (3 << 12) | (22 & 31), 0, RT_PLUS_AID],
+    [pi, b, c, d],
+  ];
 }
 
 /**

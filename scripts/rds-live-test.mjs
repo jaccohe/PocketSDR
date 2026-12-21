@@ -1,5 +1,5 @@
 // Live radiotext: both flags stay in view; a whole, unchanged message is never reset.
-import { RdsDecoder, stationGroups, liveRtPieces } from '../src/rds.js';
+import { RdsDecoder, stationGroups, liveRtPieces, rtPlusGroups } from '../src/rds.js';
 
 const rt = (t, flag) => stationGroups(0x8457, 'TUKKERFM', t).filter((g) => g[1] >> 12 === 2).map(([a, b, c, d]) => [a, flag ? b | 16 : b, c, d]);
 const line = (L) => liveRtPieces(L).map(([t, k]) => (k === 'new' ? t : `[${k}:${t}]`)).join('');
@@ -25,5 +25,30 @@ ok &&= line(d.rtLive[0]).startsWith('[old:Nu: ]Doe [old:');
 for (const x of g) d.handleGroup(...x);
 console.log('A daarna:', line(d.rtLive[0]));
 ok &&= line(d.rtLive[0]) === C && line(d.rtLive[1]) === B;
+
+// A station that writes a shorter text over a longer one without an end mark:
+// the left-over tail after a wide gap shows as left over.
+{
+  const e = new RdsDecoder();
+  const send = (t) => {
+    const g = stationGroups(0x8457, 'TUKKERFM', t.padEnd(64)).filter((x) => x[1] >> 12 === 2);
+    for (const x of g.slice(0, 16)) e.handleGroup(...x);
+  };
+  send('Nu: Golden Earring - Radar Love                       ga met MIJ');
+  send('CARLI & JOHN - BEWAAR JE KUSSEN                       ga met MIJ');
+  console.log('Tukker:', line(e.rtLive[0]));
+  ok &&= line(e.rtLive[0]) === 'CARLI & JOHN - BEWAAR JE KUSSEN  [old:ga met MIJ]';
+}
+
+// RT+: artist and title out of the radiotext.
+{
+  const e = new RdsDecoder();
+  const plus = rtPlusGroups(0x8457, [4, 5], [12, 13]);
+  for (const g of [...plus, ...rt("Nu: Anouk - Nobody's Wife", 0), ...plus]) e.handleGroup(...g);
+  console.log('RT+:', e.state.song);
+  ok &&= e.state.song?.artist === 'Anouk' && e.state.song?.title === "Nobody's Wife" && e.state.song.running;
+  for (const g of rtPlusGroups(0x8457, [4, 5], [12, 13], false)) e.handleGroup(...g);
+  ok &&= e.state.song && !e.state.song.running;
+}
 console.log(ok ? 'LIVE OK' : 'LIVE FAILED');
 process.exit(ok ? 0 : 1);

@@ -1,4 +1,4 @@
-import { liveRtPieces, mergeRt, rds, PTY_NAMES, stationGroups, rdsSignal } from './rds.js';
+import { liveRtPieces, mergeRt, rds, PTY_NAMES, stationGroups, rdsSignal, rtPlusGroups } from './rds.js';
 import { Demodulator } from '@jtarrio/signals/demod/demodulator.js';
 import { AudioPlayer } from '@jtarrio/signals/players/audioplayer.js';
 import { getMode, modeParameters } from '@jtarrio/signals/demod/modes.js';
@@ -117,7 +117,9 @@ function demoSignal() {
       wbfmSignal(tone(1000, 0.4), tone(600, 0.4)),
       // Two radiotext messages taking turns (A/B flag), like real stations do.
       rdsSignal([
-        ...stationGroups(0x8f01, 'DEMO FM', 'PocketSDR demo: zendernaam en nummer via RDS', 10),
+        // Message A carries a song, tagged with RT+ (artist at 4, title at 12).
+        ...stationGroups(0x8f01, 'DEMO FM', 'Nu: Anouk - Nobody\'s Wife', 10),
+        ...rtPlusGroups(0x8f01, [4, 5], [12, 13]),
         ...stationGroups(0x8f01, 'DEMO FM', 'Verkeer: A7 Groningen-Drachten 3 km file', 10).map(([a, b, c, d]) => [a, b >> 12 === 2 ? b | 16 : b, c, d]),
       ]),
     )),
@@ -1011,7 +1013,7 @@ function rememberRds(hz, st) {
   const rtList = mergeRt(st.rtList, old?.rtList ?? []);
   const rt = st.rtList[0] || old?.rt || '';
   if (old && old.ps === ps && old.pty === st.pty && old.pi === st.pi && old.rt === rt && (old.rtList ?? []).join('\n') === rtList.join('\n')) return;
-  rdsCache[hz] = { ps, pty: st.pty, pi: st.pi, rt, rtList, t: Date.now() };
+  rdsCache[hz] = { ps, pty: st.pty, pi: st.pi, rt, rtList, songs: old?.songs ?? [], t: Date.now() };
   try {
     localStorage.setItem(RDS_CACHE_KEY, JSON.stringify(rdsCache));
   } catch { /* storage full: not critical */ }
@@ -1025,7 +1027,25 @@ function rdsName() {
   return (rds.psComplete < 1 && rdsCache[rds.tunedTo]?.ps) || rds.state.ps.trim();
 }
 
+// Songs from RT+, per station, newest first (kept with the station in rdsCache).
+let lastSong = null;
+function noteSong() {
+  const song = rds.state.song;
+  const hz = rds.tunedTo;
+  if (!song || !song.running || !hz || (!song.artist && !song.title)) return;
+  const key = `${hz}|${song.artist}|${song.title}`;
+  if (key === lastSong) return;
+  lastSong = key;
+  const entry = (rdsCache[hz] ??= { ps: rds.state.ps.trim(), pty: rds.state.pty, pi: rds.state.pi, rt: '', rtList: [], t: Date.now() });
+  const songs = (entry.songs ?? []).filter((x) => !(x.artist === song.artist && x.title === song.title));
+  entry.songs = [{ artist: song.artist, title: song.title, t: Date.now() }, ...songs].slice(0, 10);
+  try {
+    localStorage.setItem(RDS_CACHE_KEY, JSON.stringify(rdsCache));
+  } catch { /* storage full: not critical */ }
+}
+
 rds.onUpdate = () => {
+  noteSong();
   // Only a name that came in whole since tuning is trusted enough to keep.
   if (rds.psComplete >= 1 || (rds.state.rtList.length && rdsCache[rds.tunedTo])) rememberRds(rds.tunedTo, rds.state);
   updateRds();
@@ -1041,12 +1061,13 @@ function updateRds() {
   const rtList = mergeRt(live.rtList, cached?.rtList ?? []);
   const st = { ...live, rt, ...(useCache ? { ps: cached.ps.padEnd(8), pty: live.pty ?? cached.pty, pi: live.pi ?? cached.pi } : {}) };
   const on = settings.mode === 'WBFM' && !scanning && !sweeping && !job && radio?.isPlaying();
-  const has = on && (st.ps.trim() || st.rt || rds.rtLive.some((L) => L.state.some((v) => v)));
+  const has = on && (st.ps.trim() || st.rt || rds.state.song || rds.rtLive.some((L) => L.state.some((v) => v)));
   $('rdsBadge').classList.toggle('off', !(on && live.groups > 0));
   $('rdsBox').hidden = !has;
   if (!has) return;
   $('rdsBox').classList.toggle('cached', useCache);
   $('rdsPs').textContent = st.ps;
+  renderSong(cached);
   renderRadiotext(cached);
   const meta = [];
   if (st.pty) meta.push(PTY_NAMES[st.pty]);
@@ -1056,6 +1077,36 @@ function updateRds() {
   $('rdsMeta').textContent = meta.join(' · ');
   updateNow();
 }
+/** "Artist – Title" from RT+ big at the top, and the songs played before. */
+function renderSong(cached) {
+  const song = rds.state.song;
+  const el = $('rdsSong');
+  el.hidden = !song;
+  if (song) {
+    el.classList.toggle('stopped', !song.running);
+    el.replaceChildren(
+      Object.assign(document.createElement('span'), { className: 'title', textContent: song.title }),
+      Object.assign(document.createElement('span'), { className: 'artist', textContent: song.artist }),
+    );
+  }
+  const list = $('rdsSongs');
+  const now = song?.running ? `${song.artist}|${song.title}` : null;
+  const earlier = (cached?.songs ?? []).filter((x) => `${x.artist}|${x.title}` !== now);
+  list.hidden = !earlier.length;
+  $('rdsSongsCount').textContent = earlier.length;
+  $('rdsSongList').replaceChildren(
+    ...earlier.map((x) => {
+      const li = document.createElement('li');
+      const time = new Date(x.t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+      li.append(
+        Object.assign(document.createElement('span'), { className: 't', textContent: time }),
+        Object.assign(document.createElement('span'), { textContent: [x.artist, x.title].filter(Boolean).join(' – ') }),
+      );
+      return li;
+    }),
+  );
+}
+
 /**
  * Radiotext as the station sends it: one line for message A and one for B,
  * piece by piece. New pieces are bright, pieces left over from the previous
