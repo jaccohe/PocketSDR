@@ -25,6 +25,8 @@ import { IsmReceiver, ismDemo, ISM_CENTER, ISM_RATE } from './ism.js';
 import { tpmsDemo } from './tpms.js';
 import { SrdReceiver, srdDemo, SRD_CENTER, SRD_RATE } from './srd.js';
 import { AcarsReceiver, acarsDemo, ACARS_CENTER, ACARS_RATE } from './acars.js';
+import { LrptReceiver } from './lrpt/receiver.js';
+import { LRPT_CENTER, LRPT_RATE } from './lrpt/plan.js';
 import { SondeReceiver, sondeDemo, SONDE_HOPS, SONDE_RATE } from './sonde.js';
 import { SstvReceiver, sstvDemo, sstvCenter, SSTV_FREQS, SSTV_RATE } from './sstv/receiver.js';
 import { MARINE_RATE, MARINE_FFT, SHORE_CENTER, SHIP_CENTER, centerOf, marinePlan, channelLabel } from './marine.js';
@@ -37,6 +39,7 @@ import { bindStrength } from './ui/strength.js';
 import { bindMarine } from './ui/marine.js';
 import { bindIss } from './ui/iss.js';
 import { bindSpace } from './ui/space.js';
+import { bindWeather } from './ui/weather.js';
 import { bindAcars } from './ui/acars-panel.js';
 import { DabReceiver } from './dab/receiver.js';
 import { dabWaterfallDemo } from './dab/demo.js';
@@ -70,6 +73,7 @@ const aprs = new AprsReceiver();
 const pocsag = new PocsagReceiver();
 const sonde = new SondeReceiver();
 const acars = new AcarsReceiver();
+const lrpt = new LrptReceiver(); // weather satellites
 if (Array.isArray(settings.pocsagFreqs) && settings.pocsagFreqs.length) pocsag.setFreqs(settings.pocsagFreqs);
 const p2000 = new P2000Receiver();
 const ism = new IsmReceiver();
@@ -86,6 +90,7 @@ const JOBS = {
   aprs: { rx: aprs, rate: APRS_RATE, center: APRS_CENTER, label: 'APRS · 144,800 MHz', tab: 'map' },
   p2000: { rx: p2000, rate: P2000_RATE, center: P2000_CENTER, label: 'P2000 · 169,65 MHz', tab: 'alerts' },
   sonde: { rx: sonde, rate: SONDE_RATE, center: SONDE_HOPS[0], label: 'Radiosondes · 400–406 MHz', tab: 'map' },
+  lrpt: { rx: lrpt, rate: LRPT_RATE, center: LRPT_CENTER, label: 'Weersatelliet · 137,9 MHz', tab: 'space' },
   pocsag: { rx: pocsag, rate: POCSAG_RATE, center: pocsagCenter(POCSAG_FREQS), label: 'POCSAG-pagers', tab: 'alerts' },
   ism: { rx: ism, rate: ISM_RATE, center: ISM_CENTER, label: '433 MHz-apparaten', tab: 'alerts' },
   sstv: { rx: sstv, rate: SSTV_RATE, center: sstvCenter(SSTV_FREQS[0]), label: 'ISS-plaatjes', tab: 'space' },
@@ -264,7 +269,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(app.strength.meter, scanner, marineScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, sstv, dab, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(app.strength.meter, scanner, marineScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, sstv, dab, lrpt, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -458,6 +463,7 @@ async function startJob(id, center) {
     sonde.setCenter(j.center);
     sondeHop.at = 0;
   }
+  if (id === 'lrpt') lrpt.demo = demo;
   demodulator.setVolume(0);
   j.rx.start();
   await setRateAndFrequency(j.rate, j.center);
@@ -956,6 +962,7 @@ const app = {
   sonde,
   acars,
   ism,
+  lrpt,
   sstv,
   srd,
   recorder,
@@ -1500,6 +1507,10 @@ async function sweepAction() {
     else if (a.kind === 'alerts') await app.openAlerts(a.what);
     else if (a.kind === 'iss') await app.openIss(id.hz);
     else if (a.kind === 'dab') await app.openDab(id.hz);
+    else if (a.kind === 'space') {
+      app.openSpace(a.what);
+      await app.startJob('lrpt');
+    }
     else if (a.kind === 'scanner') {
       if (sweeping) await stopSweepAndWait();
       const prefs = scanPrefs();
@@ -2632,6 +2643,7 @@ bindDab(app);
 bindAir(app);
 bindMarine(app);
 bindAcars(app);
+bindWeather(app);
 bindIss(app);
 bindSpace(app); // after the panels it switches between
 restoreUi();

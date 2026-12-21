@@ -73,6 +73,12 @@ De app heeft onderin zes tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart**
 
 De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism`, `test:tpms` (de laatste drie ook met een bestand als argument). TPMS is getest op echte opnames uit rtl_433_tests (verwacht in `/tmp/r433/rtl_433_tests`, anders overgeslagen); POCSAG, ACARS en de RS41 alleen met zelfgemaakte signalen. ACARS volgt de werkwijze van acarsdec, de RS41 de beschrijving in rs1729/RS. De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
 
+### Weersatellieten (Meteor-M)
+
+Op het tabblad **Ruimte** ontvangt de app foto's van de aarde, rechtstreeks van de weersatellieten Meteor-M2-3 en M2-4 (LRPT, 137,9 MHz; de NOAA-satellieten met APT zijn uitgezet). De app rekent uit wanneer ze overkomen, geeft 10 minuten van tevoren een melding zolang hij open is, zet overkomsten in de agenda (met alarm, dus ook met de app dicht) en kan vanzelf beginnen met ontvangen. Het beeld verschijnt regel voor regel; elke overkomst wordt met alle kanalen bewaard (de laatste 20) en is als foto te delen. Een V-dipool met staafjes van ongeveer 53 cm is genoeg.
+
+De ontvanger (`src/lrpt/`) draait in een web worker: OQPSK op 72.000 symbolen/s (en QPSK van de oude Meteor-M2), Viterbi, Reed-Solomon, CCSDS-pakketten en JPEG-stroken. `npm run test:lrpt` test hem met een nagebootste satelliet, tot 3 dB Es/N0 en met Doppler, en op een echte opname als die er is (3 seconden, uit [sdroxide](https://github.com/dividebysandwich/sdroxide)). De baangegevens komen van [CelesTrak](https://celestrak.org). Werkwijze nagelopen met [SatDump](https://github.com/SatDump/SatDump) en [meteor_decode](https://github.com/dbdexter-dev/meteor_decode); er is geen code van overgenomen.
+
 ### Ruimte: plaatjes van het ISS
 
 Tabblad **Ruimte** → 🧑‍🚀 ISS: wanneer het ruimtestation overkomt (met de baan langs de hemel en een 📅-knop voor je agenda), en het ontvangen van de SSTV-plaatjes die ARISS een paar keer per jaar uitzendt. In 2026 is dat op 437,550 MHz met Robot 36, eerder op 145,800 MHz met PD 120. Ook alle andere PD-modi, Robot 72, Martin en Scottie worden herkend, ook als je halverwege een plaatje invalt. De frequentie volgt de Doppler-verschuiving. Plaatjes staan in IndexedDB op het toestel.
@@ -106,6 +112,8 @@ src/pocsag.js         POCSAG-pagers
 src/acars.js          ACARS (AM, MSK 2400)
 src/sonde.js          radiosondes (RS41: GFSK, Reed-Solomon, GPS)
 src/tpms.js           bandenspanningssensoren
+src/lrpt/             weersatellieten (Meteor-M LRPT): demodulator, foutcorrectie, beeld, worker en demo
+src/orbit.js          banen en overkomsten van satellieten
 src/flex.js           P2000 (FLEX, BCH)
 src/ism.js            433 MHz-apparaten (pulsen meten + protocollen)
 src/strength.js       signaalsterkte meten, koppelen aan GPS en bewaren
