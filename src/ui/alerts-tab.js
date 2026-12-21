@@ -255,7 +255,8 @@ export function bindAlertsTab(app) {
   }
 
   function sensorName(d) {
-    return s.ismNames[d.key] || `${d.model} · kanaal ${d.channel} · ${d.id}`;
+    const kind = d.temperature === undefined && d.rain !== undefined ? 'Regenmeter' : d.wind !== undefined ? 'Windmeter' : 'Thermometer';
+    return s.ismNames[d.key] || `${kind} ${d.id}`;
   }
 
   // Which sections are open stays as the user left it.
@@ -291,7 +292,7 @@ export function bindAlertsTab(app) {
       if (stale(d)) b.classList.add('stale');
       const name = document.createElement('span');
       name.className = 'name';
-      name.textContent = s.ismNames[d.key] || `Thermometer ${d.id}`;
+      name.textContent = sensorName(d);
       const sub = document.createElement('span');
       sub.className = 'sub-name';
       sub.textContent = `${d.model} · kanaal ${d.channel}`;
@@ -304,6 +305,12 @@ export function bindAlertsTab(app) {
         h.className = 'hum';
         h.textContent = `💧 ${d.humidity}%`;
         b.append(h);
+      }
+      if (d.wind !== undefined) {
+        const w = document.createElement('span');
+        w.className = 'hum';
+        w.textContent = `💨 ${d.wind.toLocaleString('nl-NL')} km/h ${compass(d.windDir)}`;
+        b.append(w);
       }
       const meta = document.createElement('span');
       meta.className = 'meta';
@@ -322,14 +329,16 @@ export function bindAlertsTab(app) {
       const li = document.createElement('li');
       if (Date.now() - d.seen < 3000) li.classList.add('fresh');
       if (stale(d)) li.classList.add('stale');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => openSensor(d.key));
       const name = document.createElement('span');
-      name.textContent = d.model;
+      name.textContent = s.ismNames[d.key] || d.model;
       const bar = document.createElement('span');
       bar.className = 'bar';
       if (d.kpa < 150) bar.classList.add('low');
       bar.textContent = `${(d.kpa / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} bar`;
       const meta = document.createElement('small');
-      meta.textContent = `Sensor ${d.id} · ${ago(d.seen)}${d.count > 1 ? ` · ${d.count}× gehoord` : ''}`;
+      meta.textContent = `Sensor ${d.id} · ${ago(d.seen)}${d.count > 1 ? ` · ${d.count}× gehoord` : ''}${d.history?.length > 1 ? ' · 📈' : ''}`;
       const temp = document.createElement('small');
       temp.textContent = d.temp !== null && d.temp !== undefined ? `${d.temp} °C` : '';
       li.append(name, bar, meta, temp);
@@ -469,6 +478,8 @@ export function bindAlertsTab(app) {
 
   function openSensor(key) {
     openKey = key;
+    // A car is heard now and then, a thermometer every minute.
+    range = app.ism.devices.get(key)?.kind === 'tpms' ? 7 * 24 * 3600_000 : 24 * 3600_000;
     renderSensor();
     dlg.showModal();
   }
@@ -480,20 +491,56 @@ export function bindAlertsTab(app) {
   function renderSensor() {
     const d = app.ism.devices.get(openKey);
     if (!d) return;
-    $('ismDlgTitle').textContent = sensorName(d);
+    const tyre = d.kind === 'tpms';
+    $('ismDlgTitle').textContent = tyre ? tyreName(d) : sensorName(d);
     for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
     const now = Date.now();
     const pts = (d.history ?? []).filter((p) => now - p[0] <= range);
-    const ts = pts.map((p) => p[1]);
-    const hs = pts.map((p) => p[2]).filter((x) => x !== null);
-    $('ismDlgStats').textContent = pts.length
-      ? `Nu ${fmt(d.temperature)}${d.humidity != null ? `, ${d.humidity}%` : ''} · laagste ${fmt(Math.min(...ts))} · hoogste ${fmt(Math.max(...ts))}${hs.length ? ` · vocht ${Math.min(...hs)}–${Math.max(...hs)}%` : ''}`
-      : 'Nog geen metingen in deze periode.';
-    $('ismDlgMeta').textContent = `${d.model} · kanaal ${d.channel} · id ${d.id} · ${d.count}× gehoord, eerst ${new Date(d.first).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
-    drawChart($('ismChart'), pts, now - range, now);
+    const vs = pts.map((p) => p[1]);
+    const ss = pts.map((p) => p[2]).filter((x) => x !== null);
+    const at = `${d.count}× gehoord, eerst ${new Date(d.first).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+    if (tyre) {
+      $('ismDlgStats').textContent = pts.length
+        ? `Nu ${barFmt(d.kpa / 100)}${d.temp != null ? `, ${d.temp} °C` : ''} · laagste ${barFmt(Math.min(...vs))} · hoogste ${barFmt(Math.max(...vs))}${ss.length ? ` · ${Math.min(...ss)}–${Math.max(...ss)} °C` : ''}`
+        : 'Nog geen metingen in deze periode.';
+      $('ismDlgMeta').textContent = `${d.model} · sensor ${d.id} · ${at}`;
+      drawChart($('ismChart'), pts, now - range, now, { unit: ' bar', step: 0.1, minSpan: 0.4, decimals: 2, sec: { unit: '°', color: '#58a6ff' } });
+    } else if (d.temperature === undefined && d.rain !== undefined) {
+      $('ismDlgStats').textContent = pts.length
+        ? `Totaal ${d.rain.toLocaleString('nl-NL')} mm · in deze periode ${(Math.max(...vs) - Math.min(...vs)).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} mm gevallen`
+        : 'Nog geen metingen in deze periode.';
+      $('ismDlgMeta').textContent = `${d.model} · kanaal ${d.channel} · id ${d.id} · ${at}`;
+      drawChart($('ismChart'), pts, now - range, now, { unit: ' mm', step: 1, minSpan: 4, decimals: 1, sec: { unit: '' } });
+    } else if (d.wind !== undefined) {
+      const ws = pts.map((p) => p[3]).filter((x) => x != null);
+      $('ismDlgStats').textContent = pts.length
+        ? `Nu ${fmt(d.temperature)}, wind ${d.wind.toLocaleString('nl-NL')} km/h (vlagen ${d.gust.toLocaleString('nl-NL')}) uit ${compass(d.windDir)} · laagste ${fmt(Math.min(...vs))} · hoogste ${fmt(Math.max(...vs))}${ws.length ? ` · wind tot ${Math.max(...ws)} km/h` : ''}`
+        : 'Nog geen metingen in deze periode.';
+      $('ismDlgMeta').textContent = `${d.model} · kanaal ${d.channel} · id ${d.id} · ${at}`;
+      drawChart($('ismChart'), pts, now - range, now, { unit: '°', step: 1, minSpan: 4, decimals: 1, sec: { unit: ' km/h', color: '#3fb950', key: 3 } });
+      $('ismDlgStats').textContent += ' · stippellijn: wind (km/h)';
+    } else {
+      $('ismDlgStats').textContent = pts.length
+        ? `Nu ${fmt(d.temperature)}${d.humidity != null ? `, ${d.humidity}%` : ''} · laagste ${fmt(Math.min(...vs))} · hoogste ${fmt(Math.max(...vs))}${ss.length ? ` · vocht ${Math.min(...ss)}–${Math.max(...ss)}%` : ''}`
+        : 'Nog geen metingen in deze periode.';
+      $('ismDlgMeta').textContent = `${d.model} · kanaal ${d.channel} · id ${d.id} · ${at}`;
+      drawChart($('ismChart'), pts, now - range, now, { unit: '°', step: 1, minSpan: 4, decimals: 1, sec: { unit: '%', color: '#58a6ff', range: [0, 100] } });
+    }
   }
 
-  function drawChart(c, pts, from, to) {
+  function compass(deg) {
+    return ['N', 'NO', 'O', 'ZO', 'Z', 'ZW', 'W', 'NW'][Math.round(deg / 45) % 8];
+  }
+
+  function barFmt(v) {
+    return `${v.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} bar`;
+  }
+
+  function tyreName(d) {
+    return s.ismNames[d.key] || `${d.model} · band ${d.id}`;
+  }
+
+  function drawChart(c, pts, from, to, o) {
     const dpr = window.devicePixelRatio || 1;
     const w = c.clientWidth || 320;
     const h = c.clientHeight || 200;
@@ -528,13 +575,16 @@ export function bindAlertsTab(app) {
       g.fillText(step >= 24 * 3600_000 ? dt.toLocaleDateString('nl-NL', { weekday: 'short' }) : `${dt.getHours()}:00`, x(t), h - 6);
     }
     if (pts.length < 2) return;
+    if (!pts.length) return;
+    // Axis around the values, in whole steps (1 °C, 0.1 bar), at least minSpan wide.
     const ts = pts.map((p) => p[1]);
-    let lo = Math.floor(Math.min(...ts) - 0.5);
-    let hi = Math.ceil(Math.max(...ts) + 0.5);
-    if (hi - lo < 4) [lo, hi] = [lo - 1, hi + 1];
+    let lo = Math.floor((Math.min(...ts) - o.step / 2) / o.step) * o.step;
+    let hi = Math.ceil((Math.max(...ts) + o.step / 2) / o.step) * o.step;
+    if (hi - lo < o.minSpan) [lo, hi] = [lo - (o.minSpan - (hi - lo)) / 2, hi + (o.minSpan - (hi - lo)) / 2];
     const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (h - T - B);
     g.textAlign = 'right';
-    for (const v of [lo, (lo + hi) / 2, hi]) g.fillText(`${Math.round(v * 10) / 10}°`, L - 4, y(v) + 4);
+    const lbl = (v, unit, dec) => `${v.toLocaleString('nl-NL', { maximumFractionDigits: dec })}${unit}`;
+    for (const v of [lo, (lo + hi) / 2, hi]) g.fillText(lbl(v, o.unit.startsWith(' ') ? '' : o.unit, o.decimals), L - 4, y(v) + 4);
     const line = (key, color, dash, scale) => {
       g.strokeStyle = color;
       g.lineWidth = 2;
@@ -543,7 +593,7 @@ export function bindAlertsTab(app) {
       let pen = false;
       let prev = 0;
       for (const p of pts) {
-        if (p[key] === null) continue;
+        if (p[key] == null) continue;
         const yy = scale(p[key]);
         // A gap of more than 15 minutes: the sensor was not heard, don't draw through it.
         if (pen && p[0] - prev < 15 * 60_000) g.lineTo(x(p[0]), yy);
@@ -553,13 +603,27 @@ export function bindAlertsTab(app) {
       }
       g.stroke();
       g.setLineDash([]);
+      // Few points (a car that drove past now and then): also show each one as a dot.
+      if (pts.length < 120) {
+        g.fillStyle = color;
+        for (const p of pts) {
+          if (p[key] == null) continue;
+          g.beginPath();
+          g.arc(x(p[0]), scale(p[key]), 2.5, 0, 2 * Math.PI);
+          g.fill();
+        }
+      }
     };
-    if (pts.some((p) => p[2] !== null)) {
-      const hy = (v) => T + (1 - v / 100) * (h - T - B);
+    const sk = o.sec.key ?? 2;
+    const sv = pts.map((p) => p[sk]).filter((v) => v != null);
+    if (sv.length) {
+      let [a, z] = o.sec.range ?? [Math.floor(Math.min(...sv) - 2), Math.ceil(Math.max(...sv) + 2)];
+      if (z - a < 4) [a, z] = [a - 2, z + 2];
+      const hy = (v) => T + (1 - (v - a) / (z - a)) * (h - T - B);
       g.textAlign = 'left';
-      g.fillStyle = '#58a6ff';
-      for (const v of [0, 50, 100]) g.fillText(`${v}%`, w - R + 4, hy(v) + 4);
-      line(2, '#58a6ff', [4, 3], hy);
+      g.fillStyle = o.sec.color;
+      for (const v of [a, (a + z) / 2, z]) g.fillText(`${Math.round(v)}${o.sec.unit.length > 2 ? '' : o.sec.unit}`, w - R + 4, hy(v) + 4);
+      line(sk, o.sec.color, [4, 3], hy);
     }
     line(1, '#f0883e', [], y);
   }
@@ -575,7 +639,8 @@ export function bindAlertsTab(app) {
     openKey = null;
   });
   $('ismDlgName').addEventListener('click', () => {
-    const n = prompt('Naam voor deze thermometer (bijvoorbeeld Tuin of Schuur)?', s.ismNames[openKey] ?? '');
+    const tyre = app.ism.devices.get(openKey)?.kind === 'tpms';
+    const n = prompt(tyre ? 'Naam voor deze band (bijvoorbeeld Mijn auto linksvoor)?' : 'Naam voor deze thermometer (bijvoorbeeld Tuin of Schuur)?', s.ismNames[openKey] ?? '');
     if (n === null) return;
     if (n.trim()) s.ismNames[openKey] = n.trim();
     else delete s.ismNames[openKey];
@@ -584,7 +649,7 @@ export function bindAlertsTab(app) {
     renderIsm();
   });
   $('ismDlgForget').addEventListener('click', () => {
-    if (!confirm('Deze thermometer en zijn geschiedenis vergeten?')) return;
+    if (!confirm('Dit apparaat en zijn geschiedenis vergeten?')) return;
     app.ism.devices.delete(openKey);
     delete s.ismNames[openKey];
     app.save();

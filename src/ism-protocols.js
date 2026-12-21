@@ -405,7 +405,7 @@ function hideki(packet) {
   const out = [];
   for (const row of sliceDmc(packet, { short: 520, long: 1040, reset: 4000, tol: 240 })) {
     const n = Math.floor((row.length + 4) / 9);
-    if (n !== 8 && n !== 10) continue; // temperature, or temperature + humidity
+    if (n !== 8 && n !== 9 && n !== 10 && n !== 14) continue; // temperature, rain, temperature + humidity, wind
     const raw = bytesOf(row);
     let sync = (raw[0] << 1) | (raw[1] >> 7);
     let start = -1;
@@ -437,10 +437,25 @@ function hideki(packet) {
     if (((p[1] >> 1) & 0x1f) + 2 !== len) continue;
     let channel = (p[0] >> 5) & 0x0f;
     if (channel >= 5) channel--;
+    if (n === 9) {
+      // Rain gauge: total in steps of 0.7 mm.
+      out.push({ kind: 'sensor', model: 'Hideki regen', id: p[0] & 0x0f, channel, battery: !!((p[1] >> 6) & 1), rain: round1((((p[4] << 8) | p[3]) * 0.7)) });
+      break;
+    }
     let t = (p[4] & 0x0f) * 100 + (p[3] >> 4) * 10 + (p[3] & 0x0f);
     if (!((p[4] >> 7) & 1)) t = -t;
     const humidity = n === 10 ? (p[5] >> 4) * 10 + (p[5] & 0x0f) : null;
-    out.push(sensor('Hideki', p[0] & 0x0f, channel, t / 10, humidity, !!((p[4] >> 6) & 1)));
+    const extra = {};
+    if (n === 14) {
+      // Anemometer: wind in 0.1 mph (BCD), direction in 16 steps.
+      const wd = [0, 15, 13, 14, 9, 10, 12, 11, 1, 2, 4, 3, 8, 7, 5, 6];
+      const mph = ((p[8] & 0x0f) * 100 + (p[7] >> 4) * 10 + (p[7] & 0x0f)) / 10;
+      const gust = ((p[9] >> 4) * 100 + (p[9] & 0x0f) * 10 + (p[8] >> 4)) / 10;
+      extra.wind = round1(mph * 1.609);
+      extra.gust = round1(gust * 1.609);
+      extra.windDir = wd[p[10] >> 4] * 22.5;
+    }
+    out.push(sensor(n === 14 ? 'Hideki wind' : 'Hideki', p[0] & 0x0f, channel, t / 10, humidity, !!((p[4] >> 6) & 1), extra));
     break;
   }
   return out;

@@ -541,11 +541,19 @@ export class IsmReceiver {
       return;
     }
     dev = { ...dev, ...d, key, seen: now, count: (dev?.count ?? 0) + 1, first: dev?.first ?? now };
-    if (d.kind === 'sensor' && d.temperature !== undefined) {
-      // History: one point per 2 minutes (sensors repeat themselves), a week long.
+    const point = d.kind === 'sensor' && d.temperature !== undefined
+      ? [now, d.temperature, d.humidity ?? null, d.wind ?? null]
+      : d.kind === 'sensor' && d.rain !== undefined
+        ? [now, d.rain, null]
+      : d.kind === 'tpms' && d.kpa !== undefined
+        ? [now, Math.round(d.kpa) / 100, d.temp ?? null] // bar, °C
+        : null;
+    if (point) {
+      // History: one point per 2 minutes for thermometers (they repeat
+      // themselves), per minute for tyres (a car drives past); a week long.
       const h = (dev.history ??= []);
       const last = h[h.length - 1];
-      if (!last || now - last[0] >= HISTORY_STEP) h.push([now, d.temperature, d.humidity ?? null]);
+      if (!last || now - last[0] >= (d.kind === 'tpms' ? 60_000 : HISTORY_STEP)) h.push(point);
       while (h.length && (h.length > HISTORY_MAX || now - h[0][0] > HISTORY_AGE)) h.shift();
     }
     this.devices.set(key, dev);
