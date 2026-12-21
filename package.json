@@ -24,8 +24,9 @@
     "test:lrpt": "node scripts/lrpt-test.mjs",
     "test:srd": "node scripts/srd-test.mjs",
     "test:sweep": "node scripts/sweep-test.mjs",
+    "test:strength": "node scripts/strength-test.mjs",
     "test:orbit": "node scripts/orbit-test.mjs",
-    "test:strength": "node scripts/strength-test.mjs"
+    "test:sstv": "node scripts/sstv-test.mjs"
   },
   "dependencies": {
     "@jtarrio/signals": "^0.10.2",

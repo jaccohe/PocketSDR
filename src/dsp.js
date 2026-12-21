@@ -25,9 +25,9 @@ export function lowpass(rate, cutoff, taps) {
 export class Channelizer {
   constructor(rate, offset, decim, cutoff, taps = 31) {
     this.decim = decim;
+    this.rate = rate;
     this.outRate = rate / decim;
-    this.dc = Math.cos((-2 * Math.PI * offset) / rate);
-    this.ds = Math.sin((-2 * Math.PI * offset) / rate);
+    this.setOffset(offset);
     this.c = 1;
     this.s = 0;
     const L = decim * 2 - 1;
@@ -41,6 +41,12 @@ export class Channelizer {
     this.fi = new Float32Array(taps);
     this.fq = new Float32Array(taps);
     this.fpos = 0;
+  }
+
+  /** Move to another offset while running, without a jump in phase. */
+  setOffset(offset) {
+    this.dc = Math.cos((-2 * Math.PI * offset) / this.rate);
+    this.ds = Math.sin((-2 * Math.PI * offset) / this.rate);
   }
 
   process(I, Q, out) {

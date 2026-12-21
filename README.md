@@ -79,6 +79,13 @@ Op het tabblad **Ruimte** ontvangt de app foto's van de aarde, rechtstreeks van 
 
 De ontvanger (`src/lrpt/`) draait in een web worker: OQPSK op 72.000 symbolen/s (en QPSK van de oude Meteor-M2), Viterbi, Reed-Solomon, CCSDS-pakketten en JPEG-stroken. `npm run test:lrpt` test hem met een nagebootste satelliet, tot 3 dB Es/N0 en met Doppler, en op een echte opname als die er is (3 seconden, uit [sdroxide](https://github.com/dividebysandwich/sdroxide)). De baangegevens komen van [CelesTrak](https://celestrak.org). Werkwijze nagelopen met [SatDump](https://github.com/SatDump/SatDump) en [meteor_decode](https://github.com/dbdexter-dev/meteor_decode); er is geen code van overgenomen.
 
+### Ruimte: plaatjes van het ISS
+
+Tabblad **Ruimte** → 🧑‍🚀 ISS: wanneer het ruimtestation overkomt (met de baan langs de hemel en een 📅-knop voor je agenda), en het ontvangen van de SSTV-plaatjes die ARISS een paar keer per jaar uitzendt. In 2026 is dat op 437,550 MHz met Robot 36, eerder op 145,800 MHz met PD 120. Ook alle andere PD-modi, Robot 72, Martin en Scottie worden herkend, ook als je halverwege een plaatje invalt. De frequentie volgt de Doppler-verschuiving. Plaatjes staan in IndexedDB op het toestel.
+
+- `src/orbit.js`: baan en overkomsten (SGP4 met [satellite.js](https://github.com/shashwatak/satellite-js), MIT), baangegevens van [CelesTrak](https://celestrak.org) (hooguit eens per 12 uur opgehaald). Bedoeld voor alle satellieten. Test: `npm run test:orbit`.
+- `src/sstv/`: decoder, zender voor demo en tests. Test: `npm run test:sstv` (ruim twee minuten; `ONLY=<regex>` draait een deel). Ook nagelopen met signalen van de onafhankelijke encoder [PySSTV](https://github.com/dnet/pySSTV); nog niet met een echte uitzending van het ISS.
+
 ### DAB+ (digitale radio)
 
 Op het tabblad Radio schakel je bovenin tussen **FM / AM** en **DAB+**. "Zoek DAB+ zenders" loopt alle kanalen van band III (5A t/m 13F) af, in ongeveer een minuut, en bewaart de gevonden ensembles en zenders. Tik op een zender om te luisteren; je ziet naam, ensemble, kanaal, genre, bitrate en hoe goed de ontvangst is, plus wat er nu speelt (dynamic label) en de plaatjes die de zender meestuurt (MOT slideshow, vaak de albumhoes). Die staan ook op het vergrendelscherm. De PAD-decoder (`src/dab/pad.js`) heeft een eigen test: `npm run test:pad`.
