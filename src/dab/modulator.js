@@ -1,12 +1,12 @@
-// DAB+ transmitter (the reverse of the receiver chain), used for the demo
-// mode and the tests. Builds an ensemble with DAB+ audio services.
+// DAB transmitter (the reverse of the receiver chain), used for the demo mode
+// and the tests. Builds an ensemble with DAB+ and classic DAB (MP2) services.
 import { ComplexFFT } from './fft.js';
 import { convEncode, makePlan, puncture, prbs } from './viterbi.js';
 import { crc16, fireCode } from './crc.js';
 import { rsEncode } from './rs.js';
 import {
   FFT, GUARD, SYMBOL, NULL_LEN, SYMBOLS, FRAME_LEN, CARRIERS, CIF_BITS, CU_BITS, CIF_SYMBOLS,
-  BITS_PER_SYMBOL, TI_DELAY, prsBins, carrierBins, eepPlan,
+  BITS_PER_SYMBOL, TI_DELAY, prsBins, carrierBins, eepPlan, uepPlan,
 } from './tables.js';
 
 const FIC_PLAN = makePlan([[21, 16], [3, 15]]);
@@ -74,6 +74,7 @@ export function buildSuperframe(aus, bitrate, cfg = { dacRate: 1, sbr: 0, stereo
 export class DabModulator {
   /**
    * @param {object} ens { eid, label, services: [{ sid, label, pty, subch, start, size, level, nextFrame() }] }
+   * Services with `uep` (a table index) instead of size and level are classic DAB.
    * nextFrame() returns the bytes of the next 24 ms logical frame of that sub-channel.
    */
   constructor(ens) {
@@ -84,7 +85,8 @@ export class DabModulator {
     this.cif = 0;
     this.figTurn = 0;
     for (const s of ens.services) {
-      const p = eepPlan(0, s.level, s.size);
+      const p = s.uep !== undefined ? uepPlan(s.uep) : eepPlan(0, s.level, s.size);
+      s.size = p.size ?? s.size;
       s.bitrate = p.bitrate;
       s.plan = makePlan(p.plan);
       s.bytes = (p.bitrate * 24) / 8;
@@ -121,11 +123,13 @@ export class DabModulator {
     if (turn === 0) {
       const sub = [0x01];
       for (const s of e.services) {
-        sub.push((s.subch << 2) | (s.start >> 8), s.start & 0xff, 0x80 | (s.level << 2) | (s.size >> 8), s.size & 0xff);
+        sub.push((s.subch << 2) | (s.start >> 8), s.start & 0xff);
+        if (s.uep !== undefined) sub.push(s.uep);
+        else sub.push(0x80 | (s.level << 2) | (s.size >> 8), s.size & 0xff);
       }
       list.push(fig(0, sub));
       const svc = [0x02];
-      for (const s of e.services) svc.push(s.sid >> 8, s.sid & 0xff, 0x01, 63, (s.subch << 2) | 0x02);
+      for (const s of e.services) svc.push(s.sid >> 8, s.sid & 0xff, 0x01, s.uep !== undefined ? 0 : 63, (s.subch << 2) | 0x02);
       list.push(fig(0, svc));
     } else if (turn === 1) {
       list.push(fig(1, [0x00, e.eid >> 8, e.eid & 0xff, ...label16(e.label), 0xff, 0x00]));

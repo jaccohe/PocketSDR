@@ -90,11 +90,13 @@ Tabblad **Ruimte** → 🧑‍🚀 ISS: wanneer het ruimtestation overkomt (met 
 
 Op het tabblad Radio schakel je bovenin tussen **FM / AM** en **DAB+**. "Zoek DAB+ zenders" loopt alle kanalen van band III (5A t/m 13F) af, in ongeveer een minuut, en bewaart de gevonden ensembles en zenders. Tik op een zender om te luisteren; je ziet naam, ensemble, kanaal, genre, bitrate en hoe goed de ontvangst is, plus wat er nu speelt (dynamic label) en de plaatjes die de zender meestuurt (MOT slideshow, vaak de albumhoes). Die staan ook op het vergrendelscherm. De PAD-decoder (`src/dab/pad.js`) heeft een eigen test: `npm run test:pad`.
 
-De hele ontvanger draait in de browser, in een web worker (`src/dab/`): OFDM (mode I, 2,048 MS/s, synchronisatie op het nulsymbool, frequentiecorrectie via het cyclisch prefix en het fasereferentiesymbool), DQPSK, frequentie- en tijd-deinterleaving, Viterbi, energy dispersal, de FIC (FIG 0/0, 0/1, 0/2, 0/17, 1/0, 1/1) en de DAB+-superframes (fire code, Reed-Solomon, AU-CRC's). Het HE-AAC-geluid (960-sample frames) speelt Chrome af via WebCodecs. Alleen DAB+ wordt afgespeeld; oude DAB-zenders (MP2) niet.
+De hele ontvanger draait in de browser, in een web worker (`src/dab/`): OFDM (mode I, 2,048 MS/s, synchronisatie op het nulsymbool, frequentiecorrectie via het cyclisch prefix en het fasereferentiesymbool), DQPSK, frequentie- en tijd-deinterleaving, Viterbi, energy dispersal, de FIC (FIG 0/0, 0/1, 0/2, 0/17, 1/0, 1/1) en de DAB+-superframes (fire code, Reed-Solomon, AU-CRC's). Het HE-AAC-geluid (960-sample frames) speelt Chrome af via WebCodecs. Klassieke DAB-zenders (MP2, in de lijst herkenbaar aan "MP2") speelt de app ook af, met een eigen MPEG Layer II-decoder (`src/dab/mp2.js`, 48 en 24 kHz) omdat browsers dat formaat niet kennen. Ook hun ongelijke foutbescherming (UEP), radiotekst en plaatjes worden ondersteund. Beschadigde schaalfactoren, de bekende "kwetter" van DAB bij slechte ontvangst, worden met de ScF-CRC herkend en vervangen.
 
 Getest met een eigen DAB+-zender in software (`src/dab/modulator.js`, ook gebruikt voor de demo): `npm run test:dab` werkt tot 6 dB SNR, met frequentiefouten van kHz'en en een klokfout van de dongle. Er waren geen echte DAB-opnames beschikbaar, dus op een echte zender is het nog niet getest. De tabellen uit ETSI EN 300 401 en TS 102 563 zijn nagelopen met [DAB-Radio](https://github.com/williamyang98/DAB-Radio) (MIT).
 
-In de demo zendt een gesimuleerd ensemble "PocketSDR Demo" op kanaal 12C met drie zenders die een kort muziekje spelen.
+MP2 heeft een eigen test: `npm run test:mp2`, met geluid van de encoder [TwoLAME](https://www.twolame.org) vergeleken met wat ffmpeg ervan maakt (`scripts/mp2-reference.json`). Eenmalig ook getest met de zendsoftware van [Opendigitalradio](https://www.opendigitalradio.org) (ODR-DabMux en ODR-DabMod): alle 64 UEP-profielen kwamen foutloos door. Met een echte MP2-zender uit de lucht is het nog niet getest.
+
+In de demo zendt een gesimuleerd ensemble "PocketSDR Demo" op kanaal 12C met drie DAB+-zenders en een klassieke DAB-zender (Demo Retro) die een kort muziekje spelen.
 
 ### Structuur
 
@@ -123,7 +125,7 @@ src/fsk.js            FSK-bursts vinden en bits lezen
 src/srd-protocols.js  868 MHz-weerstations en alarmsensoren
 src/wmbus.js          wireless M-Bus (gas-, water- en warmtemeters)
 src/recorder.js       opnemen en opnames bewaren
-src/dab/              DAB+-ontvanger (OFDM, FIC, Viterbi, Reed-Solomon, superframes), worker, speler en demozender
+src/dab/              DAB+-ontvanger (OFDM, FIC, Viterbi, Reed-Solomon, superframes, MP2), worker, speler en demozender
 src/ui/               DAB+, kaart, luchtvaartradio, meldingen en opnamelijst
 wasm/mbelib/          broncode van mbelib + lijm voor de WebAssembly-build
 scripts/              build-mbelib.sh, zelftest (npm run test:digital), testen op opnames
@@ -132,5 +134,4 @@ public/               manifest, service worker, iconen
 
 ## Volgende stappen
 
-- DAB+: oude DAB-zenders (MP2)
 - Eventueel een native Android-versie voor ontvangen op de achtergrond
