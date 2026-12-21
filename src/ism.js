@@ -401,6 +401,8 @@ export function sameDevice(a, b) {
 export class IsmReceiver {
   constructor() {
     this.active = false;
+    this.step = HISTORY_STEP; // time between two points in a sensor's history
+    this.prefix = ''; // before every device key, so two bands never share one
     this.rate = 0;
     this.offset = ISM_FREQ - ISM_CENTER;
     this.decim = 2;
@@ -563,33 +565,35 @@ export class IsmReceiver {
     for (const u of snap?.unknown ?? []) if (u?.key && now - u.seen < 2 * 24 * 3600_000) this.unknown.set(u.key, u);
   }
 
+  /** What to remember of a reading `d` (`dev` = everything known of the device so far). */
+  historyPoint(d, dev, now) {
+    if (d.kind === 'sensor' && d.temperature !== undefined) return [now, d.temperature, d.humidity ?? null, d.wind ?? null];
+    if (d.kind === 'sensor' && d.rain !== undefined) return [now, d.rain, null];
+    if (d.kind === 'tpms' && d.kpa !== undefined) return [now, Math.round(d.kpa) / 100, d.temp ?? null]; // bar, °C
+    return null;
+  }
+
   device(d) {
     this.stats.decoded++;
     const now = Date.now();
-    const key = d.kind === 'sensor' ? `${d.model}:${d.id}:${d.channel}` : d.kind === 'tpms' ? `tpms:${d.model}:${d.id}` : `${d.model}:${d.code}`;
+    const key = this.prefix + (d.kind === 'sensor' ? `${d.model}:${d.id}:${d.channel}` : d.kind === 'tpms' ? `tpms:${d.model}:${d.id}` : d.kind === 'meter' ? `meter:${d.maker}:${d.id}` : `${d.model}:${d.code}`);
     let dev = this.devices.get(key);
     const isNew = !dev;
     // A button press repeats for a while; count it once per second.
-    if (dev && d.kind === 'button' && now - dev.seen < 1000) {
+    if (dev && d.kind === 'button' && dev.state === d.state && now - dev.seen < 1000) {
       dev.seen = now;
       return;
     }
     dev = { ...dev, ...d, key, seen: now, count: (dev?.count ?? 0) + 1, first: dev?.first ?? now };
     // The signal itself, for the logic analyzer (not saved between visits).
     if (this.lastPacket) dev.packet = { t: now, p: this.lastPacket.map(([a, b]) => [Math.round(a), Math.round(b)]) };
-    const point = d.kind === 'sensor' && d.temperature !== undefined
-      ? [now, d.temperature, d.humidity ?? null, d.wind ?? null]
-      : d.kind === 'sensor' && d.rain !== undefined
-        ? [now, d.rain, null]
-      : d.kind === 'tpms' && d.kpa !== undefined
-        ? [now, Math.round(d.kpa) / 100, d.temp ?? null] // bar, °C
-        : null;
+    const point = this.historyPoint(d, dev, now);
     if (point) {
       // History: one point per 2 minutes for thermometers (they repeat
       // themselves), per minute for tyres (a car drives past); a week long.
       const h = (dev.history ??= []);
       const last = h[h.length - 1];
-      if (!last || now - last[0] >= (d.kind === 'tpms' ? 60_000 : HISTORY_STEP)) h.push(point);
+      if (!last || now - last[0] >= (d.kind === 'tpms' ? 60_000 : this.step)) h.push(point);
       while (h.length && (h.length > HISTORY_MAX || now - h[0][0] > HISTORY_AGE)) h.shift();
     }
     this.devices.set(key, dev);

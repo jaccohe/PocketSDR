@@ -23,6 +23,7 @@ import { PocsagReceiver, pocsagDemo, pocsagCenter, POCSAG_FREQS, POCSAG_RATE } f
 import { P2000Receiver, p2000Demo, P2000_CENTER, P2000_RATE } from './flex.js';
 import { IsmReceiver, ismDemo, ISM_CENTER, ISM_RATE } from './ism.js';
 import { tpmsDemo } from './tpms.js';
+import { SrdReceiver, srdDemo, SRD_CENTER, SRD_RATE } from './srd.js';
 import { AcarsReceiver, acarsDemo, ACARS_CENTER, ACARS_RATE } from './acars.js';
 import { LrptReceiver } from './lrpt/receiver.js';
 import { LRPT_CENTER, LRPT_RATE } from './lrpt/plan.js';
@@ -73,6 +74,7 @@ const lrpt = new LrptReceiver(); // weather satellites
 if (Array.isArray(settings.pocsagFreqs) && settings.pocsagFreqs.length) pocsag.setFreqs(settings.pocsagFreqs);
 const p2000 = new P2000Receiver();
 const ism = new IsmReceiver();
+const srd = new SrdReceiver();
 const dab = new DabReceiver();
 dab.player.setVolume(settings.volume / 100);
 const JOBS = {
@@ -87,6 +89,7 @@ const JOBS = {
   lrpt: { rx: lrpt, rate: LRPT_RATE, center: LRPT_CENTER, label: 'Weersatelliet · 137,9 MHz', tab: 'space' },
   pocsag: { rx: pocsag, rate: POCSAG_RATE, center: pocsagCenter(POCSAG_FREQS), label: 'POCSAG-pagers', tab: 'alerts' },
   ism: { rx: ism, rate: ISM_RATE, center: ISM_CENTER, label: '433 MHz-apparaten', tab: 'alerts' },
+  srd: { rx: srd, rate: SRD_RATE, center: SRD_CENTER, label: '868 MHz-apparaten', tab: 'alerts' },
 };
 let job = null; // id of the running decoder, or null
 const air = {
@@ -152,7 +155,6 @@ function demoSignal() {
     talk(16, 4, 2, modulateFM(156_800_000, 4_000, 0.1, voice(650))),
     talk(19, 5, 9, modulateFM(156_500_000, 4_000, 0.06, voice(560))),
     talk(23, 7, 5, modulateFM(161_750_000, 4_000, 0.08, voice(700))),
-    modulateFM(868_300_000, 20_000, 0.07, tone(3000, 0.5)),
     modulateFM(935_200_000, 60_000, 0.05, tone(5000, 0.5)),
     adsbDemo(0.3), // aircraft (1090 MHz)
     aisDemo(0.08), // ships (161.975 / 162.025 MHz)
@@ -163,6 +165,7 @@ function demoSignal() {
     acarsDemo(0.12), // ACARS messages (131.525 / 131.725 / 131.825 MHz)
     ismDemo(0.2), // 433 MHz thermometers and a doorbell
     tpmsDemo(433_950_000), // tyre pressure sensors of cars passing by
+    srdDemo(0.2), // 868 MHz: weather station, meters, a door contact
     dabWaterfallDemo(0.3), // a DAB+ ensemble on channel 12C (the audio itself is simulated in the DAB worker)
     noise(0.02),
   );
@@ -259,7 +262,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(scanner, marineScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, dab, lrpt, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(scanner, marineScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, dab, lrpt, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -943,6 +946,7 @@ const app = {
   acars,
   ism,
   lrpt,
+  srd,
   recorder,
 };
 
