@@ -64,14 +64,14 @@ De app heeft onderin zes tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart**
 - **Luchtvaartradio** (Kaart → Vliegtuigen, AM 118–137 MHz): de frequenties van alle Nederlandse vliegvelden (Schiphol, Rotterdam, Eindhoven, Eelde, Maastricht, Lelystad, de kleine velden en de militaire bases), plus Amsterdam Info, Dutch Mil Info en de noodfrequentie, of een eigen frequentie. Kanalen in de 8,33 kHz-indeling (zoals 118,705) worden naar de echte frequentie omgerekend. In stiltes springt de dongle even naar 1090 MHz om de vliegtuigen op de kaart bij te werken (uit te zetten).
 - **APRS** (Kaart → 📡 APRS, 144,800 MHz, AFSK 1200): radioamateurs met hun symbool (auto, fiets, huis, weerstation, digipeater), tekst, snelheid en spoor. Ondersteunt gewone, gecomprimeerde en Mic-E-posities, objecten en status. Test: `npm run test:aprs`.
 - **POCSAG** (Meldingen, standaard 439,9875 MHz DAPNET): pagerberichten op 512, 1200 en 2400 baud tegelijk, als tekst of cijfers, met capcode. Meerdere frequenties binnen ongeveer 800 kHz worden tegelijk gedecodeerd. Test: `npm run test:pocsag`.
-- **ACARS** (Meldingen, 131,525 / 131,725 / 131,825 MHz tegelijk): tekstberichten van en naar vliegtuigen, met registratie, vluchtnummer en wat het label betekent; staat het vliegtuig op de kaart, dan spring je erheen. Test: `npm run test:acars`.
+- **ACARS** (Kaart → Vliegtuigen, 131,525 / 131,725 / 131,825 MHz tegelijk): tekstberichten van en naar vliegtuigen, met registratie, vluchtnummer en wat het label betekent; staat het vliegtuig op de kaart, dan spring je erheen. Ook zwakke berichten: de decoder zoekt het begin van een bericht, demoduleert tegen de draaggolf en herstelt losse bitfouten met de pariteit en de CRC. Test: `npm run test:acars` (ook met een WAV-bestand als argument).
 - **Radiosondes** (Kaart → 🎈 Sondes, 400–406 MHz): Vaisala RS41-weerballonnen (zoals die van De Bilt). De app zoekt de band af in drie stappen, volgt de ballon (positie, hoogte, stijgsnelheid, wind, temperatuur na ongeveer een minuut kalibratie) en schat na het knappen waar hij landt. Test: `npm run test:sonde`.
 - **Signaalsterkte** (Kaart → 📶 Sterkte): meet al lopend of rijdend hoe sterk de zender waar je naar luistert binnenkomt en tekent dat als kleurenspoor, bewaard per frequentie. Het niveau is het vermogen in het kanaal min de versterking (die staat dan vast), dus sporen van verschillende dagen zijn onderling te vergelijken zolang je dezelfde antenne gebruikt. Test: `npm run test:strength`.
 - **P2000** (Meldingen, 169,650 MHz FLEX): meldingen van brandweer, ambulance en politie als tekst, met capcodes, kleur per dienst en een zoekfilter.
 - **433 MHz** (Meldingen): bandenspanningssensoren (TPMS) van Renault/Dacia, Citroën/Peugeot, Hyundai/Kia (VDO), Ford, Toyota en Honda/Hyundai (TRW), en thermometers van het type Nexus, Rubicson, Prologue en Alecto, knoppen/deurbellen/sensoren met EV1527 of PT2262, en KlikAanKlikUit.
 - **868 MHz** (Meldingen): weerstations en sensoren van Bresser, Fine Offset/Ecowitt/Froggit, LaCrosse en TFA, energiemeters EMT7110, alarmsensoren van Olympia Protect en Visonic PowerCode, en gas-, water- en warmtemeters met wireless M-Bus (mode T, C en S). Versleutelde meterstanden blijven dicht; je ziet dan alleen merk, soort en meternummer.
 
-De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism`, `test:tpms` (de laatste drie ook met een bestand als argument). TPMS is getest op echte opnames uit rtl_433_tests (verwacht in `/tmp/r433/rtl_433_tests`, anders overgeslagen); POCSAG, ACARS en de RS41 alleen met zelfgemaakte signalen. ACARS volgt de werkwijze van acarsdec, de RS41 de beschrijving in rs1729/RS. De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
+De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism`, `test:tpms` (de laatste drie ook met een bestand als argument). TPMS is getest op echte opnames uit rtl_433_tests (verwacht in `/tmp/r433/rtl_433_tests`, anders overgeslagen); POCSAG en de RS41 alleen met zelfgemaakte signalen, ACARS ook met de testopname van acarsdec (`test.wav`). De RS41 volgt de beschrijving in rs1729/RS. De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
 
 ### Weersatellieten (Meteor-M)
 
@@ -109,7 +109,8 @@ src/adsb.js           ADS-B / Mode S
 src/ais.js            AIS (GMSK, HDLC)
 src/aprs.js           APRS (AFSK 1200, AX.25, posities en Mic-E)
 src/pocsag.js         POCSAG-pagers
-src/acars.js          ACARS (AM, MSK 2400)
+src/acars.js          ACARS (berichten, demo)
+src/acars-demod.js    ACARS-demodulator (AM, MSK 2400) met foutherstel
 src/sonde.js          radiosondes (RS41: GFSK, Reed-Solomon, GPS)
 src/tpms.js           bandenspanningssensoren
 src/lrpt/             weersatellieten (Meteor-M LRPT): demodulator, foutcorrectie, beeld, worker en demo
