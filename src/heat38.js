@@ -31,7 +31,7 @@ export function parseHeat38(soft) {
 /** The device in a message, with temperatures if this is the kind that has them. */
 export function heat38Device(m) {
   const d = m.data;
-  const out = { kind: 'home', system: 'heat38', model: 'Thermostaat (merk onbekend)', id: m.id, code: m.id };
+  const out = { kind: 'home', system: 'heat38', model: 'Thermostaat (merk onbekend)', id: m.id, code: m.id, raw: m.hex };
   const at = (i) => d[i] | (d[i + 1] << 8);
   if (d.length === 33 && !d[0] && !d[1] && d[2] === 0xff && at(10) === 0x7fff && at(14) === 0x7fff) {
     const [set, room] = [at(4), at(8)];

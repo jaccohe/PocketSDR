@@ -68,7 +68,9 @@ function layout(b) {
   const len = b[p + 2];
   if (len === undefined || len > 64 || !len) return null;
   const code = ((b[p] << 8) | b[p + 1]).toString(16).padStart(4, '0').toUpperCase();
-  return { verb: VERBS[(h >> 4) & 3], mode, addr, code, data: b.slice(p + 3, p + 3 + len), size: p + 3 + len + 1, secure: !!(h & 0x80) };
+  const size = p + 3 + len + 1;
+  const raw = b.slice(0, size).map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+  return { verb: VERBS[(h >> 4) & 3], mode, addr, code, data: b.slice(p + 3, p + 3 + len), size, secure: !!(h & 0x80), raw };
 }
 
 /**
@@ -179,7 +181,7 @@ export function ramsesDevices(m) {
   const text = m.secure || m.verb === 'RQ' ? null : remoteText(m);
   if (text) return [{ kind: 'button', model: 'Ventilatieknop', id: from, code: from, state: text, text }];
   const type = VENT.has(m.code) ? 'Ventilatie' : TYPES[from.slice(0, 2)] ?? 'Verwarming of ventilatie';
-  const base = { kind: 'home', system: 'ramses', model: type, id: from, code: from };
+  const base = { kind: 'home', system: 'ramses', model: type, id: from, code: from, raw: m.raw };
   const out = [];
   if (from !== EMPTY) {
     // A controller reports about its zones, three bytes each.

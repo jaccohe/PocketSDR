@@ -398,7 +398,7 @@ export function decodeFsk(mode, bits, preamble) {
   const b = Uint8Array.from({ length: mode.bytes }, (_, i) => (i < n ? bytesOf(bits, i * 8, 8)[0] : 0));
   for (const d of mode.decoders) {
     const r = d(b, n, preamble);
-    if (r) return r;
+    if (r) return { ...r, raw: [...b.slice(0, n)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase() };
   }
   return null;
 }

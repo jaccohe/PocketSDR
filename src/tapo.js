@@ -39,9 +39,10 @@ export function parseTapo(soft) {
   for (let i = 0; i < n * 8; i++) if (soft[i] > 0) b[i >> 3] |= 0x80 >> (i & 7);
   const len = b[0] + 1;
   if (len < 10 || len > n || ((b[len - 2] << 8) | b[len - 1]) !== crcX25(b, len - 2)) return null;
+  const raw = [...b.subarray(0, len)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
   const addresses = [address(b, 2)];
   if (b[1] === 0xd9 && len >= 16) addresses.push(address(b, 8));
-  return { control: b[1], addresses, size: len };
+  return { control: b[1], addresses, size: len, raw };
 }
 
 /** How alike two rows of soft bits are: 1 = the same message, 0 = unrelated. */
@@ -104,7 +105,7 @@ export class TapoDecoder {
 /** The devices in a frame, for the list. */
 export function tapoDevices(f) {
   return f.addresses.map((id) => ({
-    kind: 'home', system: 'tapo', model: 'TP-Link Tapo', id, code: id, encrypted: true, cipher: 'AES-128',
+    kind: 'home', system: 'tapo', model: 'TP-Link Tapo', id, code: id, encrypted: true, cipher: 'AES-128', raw: f.raw,
     ...(f.control === 0 ? { beacon: true } : {}),
   }));
 }
