@@ -344,7 +344,8 @@
     <div class="seg seg-many" role="tablist">
       <button id="segP2000" class="active">🚨 P2000</button>
       <button id="segPocsag">📟 POCSAG</button>
-      <button id="segIsm">🌡 433 MHz</button>
+      <button id="segIsm">🌡 433</button>
+      <button id="segSrd">🏠 868</button>
     </div>
     <p class="busy-note" id="alertBusy" hidden></p>
     <section class="transport">
@@ -388,8 +389,12 @@
         <summary><span>🌡 Thermometers en weer</span><span class="count" id="ismCntSensors"></span></summary>
         <div id="ismSensors" class="sensor-grid"></div>
       </details>
+      <details class="ism-sec" id="ismSecMeters" data-sec="meters" open hidden>
+        <summary><span>🔢 Gas-, water- en warmtemeters</span><span class="count" id="ismCntMeters"></span></summary>
+        <ul id="meterList" class="tpms-list"></ul>
+      </details>
       <details class="ism-sec" id="ismSecEvents" data-sec="events" open hidden>
-        <summary><span>🔘 Knoppen en schakelaars</span><span class="count" id="ismCntEvents"></span></summary>
+        <summary><span id="ismEventsTitle">🔘 Knoppen en schakelaars</span><span class="count" id="ismCntEvents"></span></summary>
         <ul id="ismEvents" class="msg-list"></ul>
       </details>
       <details class="ism-sec" id="ismSecTyres" data-sec="tyres" hidden>
@@ -402,12 +407,19 @@
         <ul id="ismUnknown" class="msg-list"></ul>
       </details>
       <details class="ism-sec info">
-        <summary><span>ℹ️ Over 433 MHz</span></summary>
+        <summary><span id="ismInfoTitle">ℹ️ Over 433 MHz</span></summary>
+        <div id="ismInfo433">
         <p class="hint">Op 433,92 MHz zenden draadloze thermometers, deurbellen, afstandsbedieningen en lichtschakelaars. Herkend worden thermometers van Oregon Scientific, LaCrosse (ook TFA), Hideki (ook TFA, Cresta en Bresser 5CH, met regen- en windmeters), Auriol (Lidl), Globaltronics, Bresser 3CH, inFactory, Conrad, Kedsum, Nexus, Rubicson, Prologue en Alecto, knoppen en sensoren met EV1527 of PT2262, KlikAanKlikUit en GS 558-rookmelders.</p>
         <p class="hint">Ook de bandenspanningssensoren (TPMS) van auto's zenden hier, als de auto rijdt of net gestopt is: Renault/Dacia, Citroën/Peugeot, Hyundai/Kia en andere met VDO-sensoren, Ford, Toyota en Honda/Hyundai met TRW-sensoren.</p>
-        <p class="hint">Weerstations met buitensensoren op 868 MHz (veel Alecto-, Bresser- en Fine Offset-modellen) hoort de app hier niet.</p>
+        <p class="hint">Veel weerstations met een buitenmast (Bresser, Fine Offset, Ecowitt) zenden op 868 MHz: kijk daarvoor onder 🏠 868.</p>
+        </div>
+        <div id="ismInfo868" hidden>
+        <p class="hint">Op 868 MHz zenden weerstations, meters en alarmsensoren. De app luistert tegelijk van 868,1 tot 869,1 MHz. Herkend worden weerstations en sensoren van Bresser (5-, 6-, 7- en 8-in-1), Fine Offset, Ecowitt, Froggit en Misol, thermometers van LaCrosse en TFA, energiemeters EMT7110, en alarmsensoren van Olympia Protect en Visonic (PowerCode).</p>
+        <p class="hint">Gas-, water- en warmtemeters met wireless M-Bus zie je met merk en meternummer. De stand is meestal versleuteld (🔒) en blijft dan geheim; alleen meters die open zenden tonen hem. Een slimme gasmeter zendt maar eens per uur, dus laat de app even aanstaan. De slimme elektriciteitsmeter zelf zendt hier niet.</p>
+        <p class="hint">De meeste moderne alarmsystemen (zoals Ajax en Verisure) zijn versleuteld. Die herkent de app niet; hooguit zie je ze bij "Nog niet herkend". Een antenne van ongeveer 8 cm per staafje werkt het best.</p>
+        </div>
         <p class="hint">Alles blijft een week op dit toestel bewaard, ook als je de app sluit. Tik op een thermometer, regen- of windmeter of een band voor een grafiek van het verloop en om hem een naam te geven.</p>
-        <button id="ismClear" class="secondary small">🗑 Wis 433 MHz-geschiedenis</button>
+        <button id="ismClear" class="secondary small">🗑 Wis geschiedenis</button>
       </details>
     </div>
   </div>
@@ -461,6 +473,7 @@
       <button data-ms="86400000">24 uur</button>
       <button data-ms="604800000">7 dagen</button>
     </div>
+    <div id="ismMetric" class="chips" hidden></div>
     <canvas id="ismChart" class="ism-chart"></canvas>
     <p id="ismDlgStats" class="ism-stats"></p>
     <p id="ismDlgMeta" class="hint"></p>

@@ -486,3 +486,8 @@ footer { padding: 1rem; }
 .strength-best { color: #fff; font-size: 20px; line-height: 22px; text-align: center; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 5px #000; }
 .strength-popup .leaflet-popup-content-wrapper, .strength-popup .leaflet-popup-tip { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
 .strength-popup .leaflet-popup-content { margin: .5rem .7rem; font-size: .82rem; line-height: 1.4; }
+
+/* ---------- 868 MHz ---------- */
+.tpms-list .locked { color: var(--muted); font-size: .85rem; text-align: right; align-self: center; }
+#ismMetric { margin: .5rem 0 0; }
+#ismInfo433[hidden], #ismInfo868[hidden] { display: none; }

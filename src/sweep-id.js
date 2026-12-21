@@ -55,7 +55,7 @@ const BANDS = [
   { id: 'lte700', label: '4G/5G', name: 'Mobiel netwerk (700 MHz)', info: '4G/5G van de zendmasten. Digitaal: niet te beluisteren.', start: 758e6, stop: 788e6, prio: 4, mode: 'NBFM', blocked: true },
   { id: 'lte800', label: '4G', name: 'Mobiel netwerk (800 MHz)', info: '4G van de zendmasten. Digitaal: niet te beluisteren.', start: 791e6, stop: 821e6, prio: 3, mode: 'NBFM', blocked: true },
   { id: 'phone800', label: '', name: 'Telefoons (800 MHz uplink)', info: 'Wat telefoons terugsturen naar de mast. Digitaal.', start: 832e6, stop: 862e6, prio: 9, mode: 'NBFM', blocked: true },
-  { id: 'ism868', label: '868', name: '868 MHz-apparaten', info: 'LoRa, alarmsystemen, slimme meters en sensoren. Meestal korte digitale pakketjes.', start: 863e6, stop: 870e6, prio: 3, mode: 'NBFM' },
+  { id: 'ism868', label: '868', name: '868 MHz-apparaten', info: 'Weerstations, gas- en watermeters, alarmsystemen en LoRa. Meestal korte digitale pakketjes.', start: 863e6, stop: 870e6, prio: 3, mode: 'NBFM', action: { kind: 'alerts', what: 'srd', label: '🏠 868 MHz-apparaten' } },
   { id: 'phone900', label: '', name: 'Telefoons (900 MHz uplink)', info: 'Wat telefoons terugsturen naar de mast. Digitaal.', start: 880e6, stop: 915e6, prio: 9, mode: 'NBFM', blocked: true },
   { id: 'gsm', label: 'GSM', name: 'Mobiel netwerk (900 MHz)', info: 'GSM/4G van de zendmasten: digitaal, niet te beluisteren.', start: 925e6, stop: 960e6, prio: 2, mode: 'NBFM', blocked: true },
   { id: 'adsb', label: 'ADS-B', name: 'ADS-B (vliegtuigen)', info: 'Vliegtuigen zenden hier hun positie, hoogte en roepnaam uit.', start: 1089e6, stop: 1091e6, prio: 1, mode: 'NBFM', action: { kind: 'map', what: 'planes', label: '✈ Vliegtuigen op de kaart' } },

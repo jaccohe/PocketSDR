@@ -69,6 +69,7 @@ De app heeft onderin vijf tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart*
 - **Signaalsterkte** (Kaart → 📶 Sterkte): meet al lopend of rijdend hoe sterk de zender waar je naar luistert binnenkomt en tekent dat als kleurenspoor, bewaard per frequentie. Het niveau is het vermogen in het kanaal min de versterking (die staat dan vast), dus sporen van verschillende dagen zijn onderling te vergelijken zolang je dezelfde antenne gebruikt. Test: `npm run test:strength`.
 - **P2000** (Meldingen, 169,650 MHz FLEX): meldingen van brandweer, ambulance en politie als tekst, met capcodes, kleur per dienst en een zoekfilter.
 - **433 MHz** (Meldingen): bandenspanningssensoren (TPMS) van Renault/Dacia, Citroën/Peugeot, Hyundai/Kia (VDO), Ford, Toyota en Honda/Hyundai (TRW), en thermometers van het type Nexus, Rubicson, Prologue en Alecto, knoppen/deurbellen/sensoren met EV1527 of PT2262, en KlikAanKlikUit.
+- **868 MHz** (Meldingen): weerstations en sensoren van Bresser, Fine Offset/Ecowitt/Froggit, LaCrosse en TFA, energiemeters EMT7110, alarmsensoren van Olympia Protect en Visonic PowerCode, en gas-, water- en warmtemeters met wireless M-Bus (mode T, C en S). Versleutelde meterstanden blijven dicht; je ziet dan alleen merk, soort en meternummer.
 
 De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism`, `test:tpms` (de laatste drie ook met een bestand als argument). TPMS is getest op echte opnames uit rtl_433_tests (verwacht in `/tmp/r433/rtl_433_tests`, anders overgeslagen); POCSAG, ACARS en de RS41 alleen met zelfgemaakte signalen. ACARS volgt de werkwijze van acarsdec, de RS41 de beschrijving in rs1729/RS. De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
 
@@ -101,6 +102,10 @@ src/tpms.js           bandenspanningssensoren
 src/flex.js           P2000 (FLEX, BCH)
 src/ism.js            433 MHz-apparaten (pulsen meten + protocollen)
 src/strength.js       signaalsterkte meten, koppelen aan GPS en bewaren
+src/srd.js            868 MHz-ontvanger (twee kanalen, FSK en OOK)
+src/fsk.js            FSK-bursts vinden en bits lezen
+src/srd-protocols.js  868 MHz-weerstations en alarmsensoren
+src/wmbus.js          wireless M-Bus (gas-, water- en warmtemeters)
 src/recorder.js       opnemen en opnames bewaren
 src/dab/              DAB+-ontvanger (OFDM, FIC, Viterbi, Reed-Solomon, superframes), worker, speler en demozender
 src/ui/               DAB+, kaart, luchtvaartradio, meldingen en opnamelijst
@@ -112,5 +117,4 @@ public/               manifest, service worker, iconen
 ## Volgende stappen
 
 - DAB+: oude DAB-zenders (MP2)
-- Meer 433/868 MHz-apparaten (Oregon Scientific, Fine Offset)
 - Eventueel een native Android-versie voor ontvangen op de achtergrond

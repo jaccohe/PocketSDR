@@ -1,21 +1,22 @@
-// The alerts tab: P2000 and POCSAG pager messages, and 433 MHz devices.
+// The alerts tab: P2000 and POCSAG pager messages, and 433 and 868 MHz devices.
 // (ACARS lives on the map tab, with the aircraft: see acars-panel.js.)
 
 import { SERVICE_NAMES } from '../flex.js';
 import { pocsagCenter, pocsagFits, POCSAG_FREQS } from '../pocsag.js';
 import { bindLogic } from './logic.js';
+import { OTHER, meterMain } from '../srd.js';
 
 const KINDS = {
   p2000: { job: 'p2000', start: '▶ Start P2000', seg: 'segP2000', panel: 'p2000Panel' },
   pocsag: { job: 'pocsag', start: '▶ Start POCSAG', seg: 'segPocsag', panel: 'pocsagPanel' },
   ism: { job: 'ism', start: '▶ Start 433 MHz', seg: 'segIsm', panel: 'ismPanel' },
+  srd: { job: 'srd', start: '▶ Start 868 MHz', seg: 'segSrd', panel: 'ismPanel' },
 };
 const POCSAG_KEY = 'pocketsdr.pocsag';
 const mhz = (hz) => (hz / 1e6).toLocaleString('nl-NL', { minimumFractionDigits: 3, maximumFractionDigits: 4 });
 
 const $ = (id) => document.getElementById(id);
 const P2000_KEY = 'pocketsdr.p2000';
-const ISM_KEY = 'pocketsdr.ism';
 const MAX_MESSAGES = 300;
 
 function hhmmss(t) {
@@ -226,28 +227,35 @@ export function bindAlertsTab(app) {
     if (visible && kind === 'pocsag') renderPocsag();
   };
 
-  // ---------- 433 MHz ----------
+  // ---------- 433 and 868 MHz ----------
 
-  const events = [];
+  // Both bands share one panel; `cur` is the one on screen.
+  const BANDS = {
+    ism: { rx: app.ism, key: 'pocketsdr.ism', name: '433 MHz', events: [], timer: 0 },
+    srd: { rx: app.srd, key: 'pocketsdr.srd', name: '868 MHz', events: [], timer: 0 },
+  };
+  let cur = BANDS[kind] ?? BANDS.ism;
+  const isBand = () => kind in BANDS;
   const openAnalyzer = bindLogic();
   const asPackets = (list, t) => (list ?? []).map((x) => (Array.isArray(x) ? { t, p: x } : x));
-  // History: what was heard on 433 MHz survives a reload or closing the app.
-  try {
-    const saved = JSON.parse(localStorage.getItem(ISM_KEY) ?? 'null');
-    if (saved) {
-      app.ism.restore(saved);
-      events.push(...(saved.events ?? []).filter((e) => Date.now() - e.time < 7 * 24 * 3600_000));
-    }
-  } catch { /* start empty */ }
-  let saveTimer = 0;
-  function saveIsm() {
-    if (saveTimer) return;
-    saveTimer = setTimeout(() => {
-      saveTimer = 0;
-      const snap = { ...app.ism.snapshot(), events: events.slice(0, 100) };
+  // History: what was heard survives a reload or closing the app.
+  for (const band of Object.values(BANDS)) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(band.key) ?? 'null');
+      if (saved) {
+        band.rx.restore(saved);
+        band.events.push(...(saved.events ?? []).filter((e) => Date.now() - e.time < 7 * 24 * 3600_000));
+      }
+    } catch { /* start empty */ }
+  }
+  function saveIsm(band = cur) {
+    if (band.timer) return;
+    band.timer = setTimeout(() => {
+      band.timer = 0;
+      const snap = { ...band.rx.snapshot(), events: band.events.slice(0, 100) };
       for (let tries = 0; tries < 4; tries++) {
         try {
-          localStorage.setItem(ISM_KEY, JSON.stringify(snap));
+          localStorage.setItem(band.key, JSON.stringify(snap));
           return;
         } catch {
           // Storage full: keep the newest half of every history and try again.
@@ -258,9 +266,37 @@ export function bindAlertsTab(app) {
   }
 
   function sensorName(d) {
+    if (s.ismNames[d.key]) return s.ismNames[d.key];
+    if (cur === BANDS.srd) return d.model;
     const kind = d.temperature === undefined && d.rain !== undefined ? 'Regenmeter' : d.wind !== undefined ? 'Windmeter' : 'Thermometer';
-    return s.ismNames[d.key] || `${kind} ${d.id}`;
+    return `${kind} ${d.id}`;
   }
+
+  const num = (v, digits = 1, min = 0) => v.toLocaleString('nl-NL', { minimumFractionDigits: min, maximumFractionDigits: digits });
+  /** The big number on a sensor's card. */
+  function headline(d) {
+    if (d.temperature !== undefined) return `${num(d.temperature, 1, 1)} °C`;
+    if (d.moisture !== undefined) return `${d.moisture}%`;
+    if (d.power !== undefined) return `${num(d.power)} W`;
+    if (d.co2 !== undefined) return `${d.co2} ppm`;
+    if (d.pm25 !== undefined) return `${num(d.pm25)} µg/m³`;
+    if (d.rain !== undefined) return `${num(d.rain)} mm`;
+    if (d.wind !== undefined) return `${num(d.wind)} km/h`;
+    return '–';
+  }
+  /** The other values of a 868 MHz sensor, one line each. */
+  function extras(d) {
+    const out = [];
+    if (d.rain !== undefined && d.temperature !== undefined) out.push(`🌧 ${num(d.rain)} mm`);
+    if (d.pressure !== undefined) out.push(`🧭 ${num(d.pressure)} hPa`);
+    if (d.uv !== undefined) out.push(`☀️ UV ${num(d.uv)}${d.lux ? ` · ${num(d.lux / 1000)} klx` : ''}`);
+    if (d.moisture !== undefined) out.push('🌱 bodemvocht');
+    if (d.co2 !== undefined) out.push('CO₂');
+    if (d.pm25 !== undefined) out.push('fijnstof PM2,5');
+    if (d.power !== undefined) out.push(`⚡ ${num(d.voltage)} V · ${num(d.energy, 2)} kWh`);
+    return out;
+  }
+  const unkTitle = (u) => (u.fsk ? `${u.hint ? `${u.hint}, ` : ''}${num(u.kbit)} kbit/s op ${num(u.mhz, 2, 2)} MHz` : `${u.pulses.map((x) => num(x)).join(' / ')} µs`);
 
   // Which sections are open stays as the user left it.
   s.ismOpen ??= {};
@@ -271,9 +307,10 @@ export function bindAlertsTab(app) {
       app.save();
     });
   }
+
   const STALE = 30 * 60_000; // not heard for half an hour: shown dimmed, at the end
 
-  const running0 = () => app.job === 'ism';
+  const running0 = () => isBand() && app.job === KINDS[kind].job;
 
   function section(id, n, label) {
     $(`ismSec${id}`).hidden = !n;
@@ -282,9 +319,10 @@ export function bindAlertsTab(app) {
   }
 
   function renderIsm() {
-    const devs = [...app.ism.devices.values()];
+    const devs = [...cur.rx.devices.values()];
     const now = Date.now();
-    const stale = (d) => now - d.seen > STALE;
+    const { events } = cur;
+    const stale = (d) => now - d.seen > (d.kind === 'meter' ? 3 * 3600_000 : STALE); // some meters send once an hour
     const sensors = devs
       .filter((d) => d.kind === 'sensor')
       .sort((a, b) => stale(a) - stale(b) || (s.ismNames[b.key] ? 1 : 0) - (s.ismNames[a.key] ? 1 : 0) || b.count - a.count);
@@ -300,10 +338,10 @@ export function bindAlertsTab(app) {
       name.textContent = sensorName(d);
       const sub = document.createElement('span');
       sub.className = 'sub-name';
-      sub.textContent = `${d.model} · kanaal ${d.channel}`;
+      sub.textContent = [s.ismNames[d.key] || cur === BANDS.ism ? d.model : `id ${d.id}`, d.channel !== undefined ? `kanaal ${d.channel}` : ''].filter(Boolean).join(' · ');
       const temp = document.createElement('span');
       temp.className = 'temp';
-      temp.textContent = d.temperature !== undefined ? `${d.temperature.toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} °C` : d.rain !== undefined ? `${d.rain.toLocaleString('nl-NL')} mm` : '–';
+      temp.textContent = headline(d);
       b.append(name, sub, temp);
       if (d.humidity !== null && d.humidity !== undefined) {
         const h = document.createElement('span');
@@ -314,15 +352,23 @@ export function bindAlertsTab(app) {
       if (d.wind !== undefined) {
         const w = document.createElement('span');
         w.className = 'hum';
-        w.textContent = `💨 ${d.wind.toLocaleString('nl-NL')} km/h ${compass(d.windDir)}`;
+        w.textContent = `💨 ${d.wind.toLocaleString('nl-NL')} km/h ${d.windDir !== undefined ? compass(d.windDir) : ''}`;
         b.append(w);
+      }
+      for (const t of extras(d)) {
+        const x = document.createElement('span');
+        x.className = 'hum';
+        x.textContent = t;
+        b.append(x);
       }
       const meta = document.createElement('span');
       meta.className = 'meta';
       if (d.battery === false) meta.classList.add('low');
       meta.textContent = `${ago(d.seen)}${d.battery === false ? ' · batterij bijna leeg' : ''}`;
       b.append(meta);
-      if (d.history?.length > 1) b.append(sparkline(d.history));
+      const col = cur === BANDS.srd ? (metricsOf(d)[0]?.col ?? 1) : 1;
+      const hist = (d.history ?? []).filter((p) => p[col] != null).map((p) => [p[0], p[col]]);
+      if (hist.length > 1) b.append(sparkline(hist));
       b.addEventListener('click', () => openSensor(d.key));
       grid.append(b);
     }
@@ -349,6 +395,27 @@ export function bindAlertsTab(app) {
       li.append(name, bar, meta, temp);
       tl.append(li);
     }
+    // Meters: those that show their reading first.
+    const meters = devs.filter((d) => d.kind === 'meter').sort((a, b) => stale(a) - stale(b) || !!b.values - !!a.values || b.count - a.count).slice(0, 60);
+    const ml = $('meterList');
+    ml.replaceChildren();
+    for (const d of meters) {
+      const li = document.createElement('li');
+      if (now - d.seen < 3000) li.classList.add('fresh');
+      if (stale(d)) li.classList.add('stale');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => openSensor(d.key));
+      const name = document.createElement('span');
+      name.textContent = `${d.icon} ${s.ismNames[d.key] || d.model}`;
+      const val = document.createElement('span');
+      const main = meterMain(d);
+      val.className = main ? 'bar' : 'locked';
+      val.textContent = main ? `${num(main.v, main.digits)} ${main.unit}` : d.encrypted ? '🔒 versleuteld' : 'stand onbekend';
+      const meta = document.createElement('small');
+      meta.textContent = `${d.maker} · nr. ${d.id} · ${ago(d.seen)} · ${d.count}×`;
+      li.append(name, val, meta);
+      ml.append(li);
+    }
     const ul = $('ismEvents');
     ul.replaceChildren();
     for (const e of events.slice(0, 50)) {
@@ -368,7 +435,7 @@ export function bindAlertsTab(app) {
       ul.append(li);
     }
     // Devices the app can't decode yet: heard at least twice, a second or more apart.
-    const unknown = [...app.ism.unknown.values()].filter((u) => u.count >= 2).sort((a, b) => b.seen - a.seen).slice(0, 20);
+    const unknown = [...cur.rx.unknown.values()].filter((u) => u.count >= 2).sort((a, b) => b.seen - a.seen).slice(0, 20);
     const uk = $('ismUnknown');
     uk.replaceChildren();
     const us = (xs) => xs.map((x) => x.toLocaleString('nl-NL')).join(' / ');
@@ -384,7 +451,7 @@ export function bindAlertsTab(app) {
       head.append(what, time);
       const text = document.createElement('div');
       text.className = 'msg-text';
-      text.textContent = `Pulsen ${us(u.pulses)} µs, pauzes ${us(u.gaps)} µs, ${u.n} pulsen per bericht`;
+      text.textContent = u.fsk ? `FSK: ${unkTitle(u)}` : `Pulsen ${us(u.pulses)} µs, pauzes ${us(u.gaps)} µs, ${u.n} pulsen per bericht`;
       li.append(head, text);
       if (u.messages?.length) {
         const bits = document.createElement('div');
@@ -398,12 +465,12 @@ export function bindAlertsTab(app) {
       const an = document.createElement('button');
       an.className = 'secondary small copy';
       an.textContent = '🔍 Analyseer';
-      an.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${us(u.pulses)} µs)`, asPackets(u.packets, u.seen), u.messages ?? [], { pulses: u.pulses, gaps: u.gaps }, u.log ?? []));
+      an.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${unkTitle(u)})`, asPackets(u.packets, u.seen), u.messages ?? [], { pulses: u.pulses, gaps: u.gaps }, u.log ?? []));
       li.append(an);
       uk.append(li);
     }
     // New: first heard since Start was pressed (or in the last hour).
-    const since = running0() ? app.ism.since : now - 3600_000;
+    const since = running0() ? cur.rx.since : now - 3600_000;
     $('ismNewTitle').textContent = running0() ? '🆕 Nieuw sinds je op Start drukte' : '🆕 Nieuw in het laatste uur';
     const fresh = [
       ...devs.filter((d) => d.first >= since).map((d) => ({ d, first: d.first })),
@@ -420,16 +487,21 @@ export function bindAlertsTab(app) {
       const when = document.createElement('small');
       when.textContent = hhmmss(f.first).slice(0, 5);
       if (f.u) {
-        what.textContent = `❓ Onbekend (${us(f.u.pulses)} µs)`;
+        what.textContent = `❓ Onbekend (${unkTitle(f.u)})`;
         val.textContent = `${f.u.count}×`;
-        li.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${us(f.u.pulses)} µs)`, asPackets(f.u.packets, f.u.seen), f.u.messages ?? [], { pulses: f.u.pulses, gaps: f.u.gaps }, f.u.log ?? []));
+        li.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${unkTitle(f.u)})`, asPackets(f.u.packets, f.u.seen), f.u.messages ?? [], { pulses: f.u.pulses, gaps: f.u.gaps }, f.u.log ?? []));
       } else if (f.d.kind === 'tpms') {
         what.textContent = `🚗 ${s.ismNames[f.d.key] || f.d.model}`;
         val.textContent = `${(f.d.kpa / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} bar`;
         li.addEventListener('click', () => openSensor(f.d.key));
       } else if (f.d.kind === 'sensor') {
-        what.textContent = `🌡 ${sensorName(f.d)} · ${f.d.model}`;
-        val.textContent = f.d.temperature !== undefined ? `${f.d.temperature.toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} °C` : f.d.rain !== undefined ? `${f.d.rain} mm` : '';
+        what.textContent = `🌡 ${sensorName(f.d)} · ${cur === BANDS.srd ? `id ${f.d.id}` : f.d.model}`;
+        val.textContent = headline(f.d);
+        li.addEventListener('click', () => openSensor(f.d.key));
+      } else if (f.d.kind === 'meter') {
+        const main = meterMain(f.d);
+        what.textContent = `${f.d.icon} ${s.ismNames[f.d.key] || `${f.d.model} ${f.d.maker}`}`;
+        val.textContent = main ? `${num(main.v, main.digits)} ${main.unit}` : f.d.encrypted ? '🔒' : '';
         li.addEventListener('click', () => openSensor(f.d.key));
       } else {
         what.textContent = `🔘 ${f.d.model} ${f.d.code ?? ''}`;
@@ -442,39 +514,48 @@ export function bindAlertsTab(app) {
     const parts = [
       section('New', fresh.length, '🆕'),
       section('Sensors', sensors.length, '🌡'),
+      section('Meters', meters.length, '🔢'),
       section('Events', events.length, '🔘'),
       section('Tyres', tyres.length, '🚗'),
       section('Unknown', unknown.length, '❓'),
     ].filter(Boolean);
     $('ismSummary').textContent = parts.join('   ');
     const running = running0();
-    const nothing = !sensors.length && !events.length && !tyres.length && !unknown.length;
+    const nothing = !sensors.length && !events.length && !tyres.length && !meters.length && !unknown.length;
     let st = '';
-    if (running && nothing) st = 'Luisteren op 433,92 MHz… zodra een thermometer of knop iets zendt, verschijnt hij hier. Veel thermometers zenden maar eens per minuut.';
+    if (cur === BANDS.srd && running) {
+      st = nothing
+        ? 'Luisteren van 868,1 tot 869,1 MHz… Weerstations zenden elke 10 tot 60 seconden, meters soms maar eens per uur.'
+        : `${cur.rx.stats.bursts} signalen gehoord sinds de start.`;
+    } else if (running && nothing) st = 'Luisteren op 433,92 MHz… zodra een thermometer of knop iets zendt, verschijnt hij hier. Veel thermometers zenden maar eens per minuut.';
     else if (!running && nothing) st = 'Druk op Start om apparaten in de buurt te zoeken.';
-    else if (running && app.ism.stats.packets > app.ism.stats.decoded) st = `${app.ism.stats.packets - app.ism.stats.decoded} signalen gehoord van apparaten die de app (nog) niet kent.`;
+    else if (running && cur.rx.stats.packets > cur.rx.stats.decoded) st = `${cur.rx.stats.packets - cur.rx.stats.decoded} signalen gehoord van apparaten die de app (nog) niet kent.`;
     $('ismState').textContent = st;
   }
 
-  app.ism.onDevice = (d) => {
-    if (d.kind === 'button') {
-      const text = d.model === 'KlikAanKlikUit'
-        ? `Afzender ${d.id}, knop ${d.button + 1}${d.group ? ' (groep)' : ''}: ${d.on ? 'aan' : 'uit'}`
-        : d.model === 'Rookmelder'
-          ? `Rookmelder ${d.id}, eenheid ${d.button} (alarm of test)`
-          : `Code ${d.code} (deurbel, knop of sensor)`;
-      const what = d.model === 'KlikAanKlikUit' || d.model === 'Rookmelder' ? d.model : 'Knop of deurbel';
-      events.unshift({ model: what, text, time: d.seen });
-      if (events.length > 100) events.length = 100;
-    }
-    saveIsm();
-    if (visible && kind === 'ism') renderIsm();
-    if (openKey === d.key) renderSensor();
-  };
-  app.ism.onUnknown = () => {
-    saveIsm();
-    if (visible && kind === 'ism') renderIsm();
-  };
+  for (const [id, band] of Object.entries(BANDS)) {
+    band.rx.onDevice = (d) => {
+      if (d.kind === 'button') {
+        const text = d.text
+          ? `${d.text}${s.ismNames[d.key] ? ` · ${s.ismNames[d.key]}` : ` · sensor ${d.id}`}${d.battery === false ? ' · batterij bijna leeg' : ''}`
+          : d.model === 'KlikAanKlikUit'
+            ? `Afzender ${d.id}, knop ${d.button + 1}${d.group ? ' (groep)' : ''}: ${d.on ? 'aan' : 'uit'}`
+            : d.model === 'Rookmelder'
+              ? `Rookmelder ${d.id}, eenheid ${d.button} (alarm of test)`
+              : `Code ${d.code} (deurbel, knop of sensor)`;
+        const what = d.text || d.model === 'KlikAanKlikUit' || d.model === 'Rookmelder' ? d.model : 'Knop of deurbel';
+        band.events.unshift({ model: what, text, time: d.seen });
+        if (band.events.length > 100) band.events.length = 100;
+      }
+      saveIsm(band);
+      if (visible && kind === id) renderIsm();
+      if (openKey === d.key) renderSensor();
+    };
+    band.rx.onUnknown = () => {
+      saveIsm(band);
+      if (visible && kind === id) renderIsm();
+    };
+  }
 
   // ---------- Sensor history ----------
 
@@ -507,13 +588,15 @@ export function bindAlertsTab(app) {
   }
 
   let openKey = null;
+  let metric = null; // which value of a 868 MHz sensor the chart shows
   let range = 24 * 3600_000;
   const dlg = $('ismDialog');
 
   function openSensor(key) {
     openKey = key;
+    metric = null;
     // A car is heard now and then, a thermometer every minute.
-    range = app.ism.devices.get(key)?.kind === 'tpms' ? 7 * 24 * 3600_000 : 24 * 3600_000;
+    range = cur.rx.devices.get(key)?.kind === 'tpms' ? 7 * 24 * 3600_000 : 24 * 3600_000;
     renderSensor();
     dlg.showModal();
   }
@@ -523,8 +606,14 @@ export function bindAlertsTab(app) {
   }
 
   function renderSensor() {
-    const d = app.ism.devices.get(openKey);
+    const d = cur.rx.devices.get(openKey);
     if (!d) return;
+    if (cur === BANDS.srd) {
+      renderSrd(d);
+      return;
+    }
+    $('ismMetric').hidden = true;
+    $('ismChart').hidden = false;
     const tyre = d.kind === 'tpms';
     $('ismDlgSignal').hidden = !d.packet;
     $('ismDlgTitle').textContent = tyre ? tyreName(d) : sensorName(d);
@@ -563,6 +652,69 @@ export function bindAlertsTab(app) {
     }
   }
 
+  /** What a 868 MHz device measures: chart settings per value it has. */
+  function metricsOf(d) {
+    if (d.kind === 'meter') {
+      const m = meterMain(d);
+      return m ? [{ id: 'main', label: 'Stand', col: 1, unit: ` ${m.unit}`, step: m.unit === 'm³' ? 0.01 : 1, minSpan: m.unit === 'm³' ? 0.04 : 4, decimals: Math.min(2, m.digits), total: true, wide: true }] : [];
+    }
+    const other = {
+      moisture: ['Bodemvocht', '%', 1, 10, 0], power: ['Vermogen', ' W', 1, 10, 0], co2: ['CO₂', ' ppm', 10, 100, 0],
+      pm25: ['Fijnstof', ' µg/m³', 1, 4, 1], pressure: ['Luchtdruk', ' hPa', 1, 4, 1],
+    };
+    const o = OTHER.find((k) => d[k] !== undefined);
+    return [
+      d.temperature !== undefined && { id: 't', label: 'Temperatuur', col: 1, unit: ' °C', step: 1, minSpan: 4, decimals: 1 },
+      d.humidity !== undefined && { id: 'h', label: 'Vocht', col: 2, unit: '%', step: 1, minSpan: 10, decimals: 0 },
+      d.wind !== undefined && { id: 'w', label: 'Wind', col: 3, unit: ' km/h', step: 1, minSpan: 10, decimals: 1 },
+      d.rain !== undefined && { id: 'r', label: 'Regen', col: 4, unit: ' mm', step: 1, minSpan: 4, decimals: 1, total: true },
+      o && { id: o, label: other[o][0], col: 5, unit: other[o][1], step: other[o][2], minSpan: other[o][3], decimals: other[o][4] },
+    ].filter(Boolean);
+  }
+
+  function renderSrd(d) {
+    $('ismDlgSignal').hidden = !d.packet;
+    $('ismDlgTitle').textContent = d.kind === 'meter' ? `${d.icon} ${s.ismNames[d.key] || d.model}` : sensorName(d);
+    for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
+    const list = metricsOf(d);
+    const m = list.find((x) => x.id === metric) ?? list[0];
+    const box = $('ismMetric');
+    box.hidden = list.length < 2;
+    box.replaceChildren();
+    for (const x of list) {
+      const b = document.createElement('button');
+      b.className = `chip-btn${x === m ? ' on' : ''}`;
+      b.textContent = x.label;
+      b.addEventListener('click', () => {
+        metric = x.id;
+        renderSensor();
+      });
+      box.append(b);
+    }
+    const now = Date.now();
+    const pts = m ? (d.history ?? []).filter((p) => now - p[0] <= range && p[m.col] != null).map((p) => [p[0], p[m.col], null]) : [];
+    const vs = pts.map((p) => p[1]);
+    const f = (v) => `${num(v, m.decimals)}${m.unit}`;
+    let st = 'Nog geen metingen in deze periode.';
+    if (!m) st = d.encrypted ? 'Deze meter versleutelt zijn stand. Alleen de eigenaar en de netbeheerder kunnen hem lezen.' : 'Deze meter zendt geen stand die de app kan lezen.';
+    else if (pts.length && m.total) st = `Nu ${f(vs[vs.length - 1])} · in deze periode ${f(Math.max(0, vs[vs.length - 1] - vs[0]))} erbij`;
+    else if (pts.length) st = `Laatste ${f(vs[vs.length - 1])} · laagste ${f(Math.min(...vs))} · hoogste ${f(Math.max(...vs))}`;
+    if (m?.id === 'w' && d.gust !== undefined) st += ` · windstoten nu ${num(d.gust)} km/h`;
+    $('ismDlgStats').textContent = st;
+    const x = d.values ?? {};
+    const more = [
+      x.flow !== undefined && `doorstroming ${num(x.flow)} l/u`, x.flowTemp !== undefined && `${/water/i.test(d.model) ? 'water' : 'aanvoer'} ${num(x.flowTemp)} °C`,
+      x.returnTemp !== undefined && `retour ${num(x.returnTemp)} °C`, x.power !== undefined && x.volume !== undefined && `${num(x.power)} W`,
+    ].filter(Boolean);
+    $('ismDlgMeta').textContent = [
+      d.kind === 'meter' ? `${d.maker} · meternummer ${d.id}` : `${d.model} · id ${d.id}${d.channel !== undefined ? ` · kanaal ${d.channel}` : ''}`,
+      ...more,
+      `${d.count}× gehoord, eerst ${new Date(d.first).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`,
+    ].join(' · ');
+    $('ismChart').hidden = !m;
+    if (m) drawChart($('ismChart'), pts, now - range, now, { unit: m.unit, step: m.step, minSpan: m.minSpan, decimals: m.decimals, wide: m.wide, sec: { unit: '' } });
+  }
+
   function compass(deg) {
     return ['N', 'NO', 'O', 'ZO', 'Z', 'ZW', 'W', 'NW'][Math.round(deg / 45) % 8];
   }
@@ -584,7 +736,7 @@ export function bindAlertsTab(app) {
     const g = c.getContext('2d');
     g.scale(dpr, dpr);
     g.clearRect(0, 0, w, h);
-    const L = 36;
+    const L = o.wide ? 52 : 36;
     const R = 34;
     const T = 8;
     const B = 20;
@@ -671,15 +823,15 @@ export function bindAlertsTab(app) {
   }
   $('ismDlgClose').addEventListener('click', () => dlg.close());
   $('ismDlgSignal').addEventListener('click', () => {
-    const d = app.ism.devices.get(openKey);
+    const d = cur.rx.devices.get(openKey);
     if (d?.packet) openAnalyzer(`${sensorName(d)} · ${d.model}`, [d.packet]);
   });
   dlg.addEventListener('close', () => {
     openKey = null;
   });
   $('ismDlgName').addEventListener('click', () => {
-    const tyre = app.ism.devices.get(openKey)?.kind === 'tpms';
-    const n = prompt(tyre ? 'Naam voor deze band (bijvoorbeeld Mijn auto linksvoor)?' : 'Naam voor deze thermometer (bijvoorbeeld Tuin of Schuur)?', s.ismNames[openKey] ?? '');
+    const tyre = cur.rx.devices.get(openKey)?.kind === 'tpms';
+    const n = prompt(cur === BANDS.srd ? 'Naam voor dit apparaat (bijvoorbeeld Weerstation tuin)?' : tyre ? 'Naam voor deze band (bijvoorbeeld Mijn auto linksvoor)?' : 'Naam voor deze thermometer (bijvoorbeeld Tuin of Schuur)?', s.ismNames[openKey] ?? '');
     if (n === null) return;
     if (n.trim()) s.ismNames[openKey] = n.trim();
     else delete s.ismNames[openKey];
@@ -689,7 +841,7 @@ export function bindAlertsTab(app) {
   });
   $('ismDlgForget').addEventListener('click', () => {
     if (!confirm('Dit apparaat en zijn geschiedenis vergeten?')) return;
-    app.ism.devices.delete(openKey);
+    cur.rx.devices.delete(openKey);
     delete s.ismNames[openKey];
     app.save();
     saveIsm();
@@ -697,11 +849,11 @@ export function bindAlertsTab(app) {
     renderIsm();
   });
   $('ismClear').addEventListener('click', () => {
-    if (!confirm('Alle 433 MHz-apparaten, metingen en meldingen wissen?')) return;
-    app.ism.devices.clear();
-    app.ism.unknown.clear();
-    events.length = 0;
-    localStorage.removeItem(ISM_KEY);
+    if (!confirm(`Alle ${cur.name}-apparaten, metingen en meldingen wissen?`)) return;
+    cur.rx.devices.clear();
+    cur.rx.unknown.clear();
+    cur.events.length = 0;
+    localStorage.removeItem(cur.key);
     renderIsm();
   });
 
@@ -715,12 +867,18 @@ export function bindAlertsTab(app) {
 
   function setKind(k) {
     kind = k;
+    if (BANDS[k]) cur = BANDS[k];
     s.alertKind = k;
     app.save();
     for (const [id, d] of Object.entries(KINDS)) {
       $(d.seg).classList.toggle('active', k === id);
-      $(d.panel).hidden = k !== id;
+      $(d.panel).hidden = KINDS[k].panel !== d.panel;
     }
+    const srd = cur === BANDS.srd;
+    $('ismInfoTitle').textContent = `ℹ️ Over ${cur.name}`;
+    $('ismInfo433').hidden = srd;
+    $('ismInfo868').hidden = !srd;
+    $('ismEventsTitle').textContent = srd ? '🚪 Alarmsensoren en knoppen' : '🔘 Knoppen en schakelaars';
     updateButton();
     render();
   }
@@ -759,7 +917,7 @@ export function bindAlertsTab(app) {
   });
   setInterval(() => {
     if (!visible) return;
-    if (kind === 'ism') renderIsm();
+    if (isBand()) renderIsm();
     else if (kind === 'pocsag') renderPocsag();
     else updateP2000State();
   }, 5000);
