@@ -32,6 +32,7 @@ import { bindAlertsTab } from './ui/alerts-tab.js';
 import { bindDab } from './ui/dab.js';
 import { bindAir } from './ui/air.js';
 import { bindMarine } from './ui/marine.js';
+import { bindSpace } from './ui/space.js';
 import { bindAcars } from './ui/acars-panel.js';
 import { DabReceiver } from './dab/receiver.js';
 import { dabWaterfallDemo } from './dab/demo.js';
@@ -395,7 +396,7 @@ function updateNow() {
 
 /** On a tab that doesn't own the dongle: say what starting here will interrupt. */
 function updateBusyNotes(a = activity()) {
-  for (const [id, tabs] of [['mapBusy', 'map'], ['alertBusy', 'alerts']]) {
+  for (const [id, tabs] of [['mapBusy', 'map'], ['spaceBusy', 'space'], ['alertBusy', 'alerts']]) {
     const el = $(id);
     const busy = a && a.tab !== tabs;
     el.hidden = !busy;
@@ -1594,8 +1595,8 @@ async function listenHere() {
   if (radio && !radio.isPlaying()) await radio.start();
 }
 
-const VIEW_IDS = { rx: 'rxView', scan: 'scanView', sweep: 'sweepView', map: 'mapView', alerts: 'alertView' };
-const TAB_IDS = { rx: 'tabRx', scan: 'tabScan', sweep: 'tabSweep', map: 'tabMap', alerts: 'tabAlerts' };
+const VIEW_IDS = { rx: 'rxView', scan: 'scanView', sweep: 'sweepView', map: 'mapView', space: 'spaceView', alerts: 'alertView' };
+const TAB_IDS = { rx: 'tabRx', scan: 'tabScan', sweep: 'tabSweep', map: 'tabMap', space: 'tabSpace', alerts: 'tabAlerts' };
 const tabListeners = [];
 function showTab(which) {
   for (const k of Object.keys(VIEW_IDS)) {
@@ -2555,6 +2556,7 @@ bindDab(app);
 bindAir(app);
 bindMarine(app);
 bindAcars(app);
+bindSpace(app); // after the panels it switches between
 restoreUi();
 if (settings.tab && VIEW_IDS[settings.tab]) showTab(settings.tab);
 updateNow();

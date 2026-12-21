@@ -397,6 +397,21 @@
     </div>
   </div>
 
+  <div id="spaceView" hidden>
+    <div class="seg seg-many" id="spaceSeg" role="tablist">
+      <button data-kind="weather">🛰 Weer</button>
+      <button data-kind="iss">🧑‍🚀 ISS</button>
+    </div>
+    <p class="busy-note" id="spaceBusy" hidden></p>
+    <section id="spaceHome" class="space-home" hidden>
+      <p>Om te weten wanneer een satelliet overkomt, moet de app weten waar je bent. Je locatie blijft op dit toestel.</p>
+      <button id="spaceLocate" class="primary">◎ Gebruik mijn locatie</button>
+    </section>
+    <!-- Each panel is filled by its own file; an empty panel's button stays hidden. -->
+    <div id="weatherPanel" hidden></div>
+    <div id="issPanel" hidden></div>
+  </div>
+
   <footer id="rxFooter">
     <p id="support" class="hint"></p>
     <p class="hint">Sluit een RTL-SDR aan via een USB-OTG kabel en gebruik Chrome op Android. Tik op het spectrum om af te stemmen.</p>
@@ -411,6 +426,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18h2l2-6 2 3 2-9 2 12 2-7 2 4 2-2 2 5h2"/></svg>Sweep</button>
     <button id="tabMap" role="tab" aria-selected="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>Kaart</button>
+    <button id="tabSpace" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9l6 6M10.5 7.5l3-3 6 6-3 3zM7.5 10.5l-3 3 6 6 3-3M4 20a5 5 0 0 1-1-6"/></svg>Ruimte</button>
     <button id="tabAlerts" role="tab" aria-selected="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Meldingen</button>
   </nav>

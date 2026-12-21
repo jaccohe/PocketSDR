@@ -473,3 +473,7 @@ footer { padding: 1rem; }
 .new-list li .val { font-weight: 700; font-variant-numeric: tabular-nums; }
 .new-list li small { color: var(--muted); font-size: .7rem; }
 .ism-sec.new { border-color: var(--ok); }
+
+/* ---------- Space tab ---------- */
+.space-home { margin: .25rem 1rem .75rem; padding: .7rem .8rem; border: 1px solid var(--accent); border-radius: .7rem; background: var(--panel); font-size: .9rem; }
+.space-home p { margin: 0 0 .6rem; }
