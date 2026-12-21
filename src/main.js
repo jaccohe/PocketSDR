@@ -115,7 +115,11 @@ function demoSignal() {
   return mix(
     modulateFM(100_000_000, 75_000, 0.25, sum(
       wbfmSignal(tone(1000, 0.4), tone(600, 0.4)),
-      rdsSignal(stationGroups(0x8f01, 'DEMO FM', 'PocketSDR demo: zendernaam en nummer via RDS', 10)),
+      // Two radiotext messages taking turns (A/B flag), like real stations do.
+      rdsSignal([
+        ...stationGroups(0x8f01, 'DEMO FM', 'PocketSDR demo: zendernaam en nummer via RDS', 10),
+        ...stationGroups(0x8f01, 'DEMO FM', 'Verkeer: A7 Groningen-Drachten 3 km file', 10).map(([a, b, c, d]) => [a, b >> 12 === 2 ? b | 16 : b, c, d]),
+      ]),
     )),
     modulateFM(100_400_000, 75_000, 0.1, wbfmSignal(tone(300, 0.5))),
     ...fm.map((mhz, i) => modulateFM(mhz * 1e6, 75_000, 0.05 + (i % 4) * 0.05, wbfmSignal(tone(300 + i * 70, 0.5)))),
@@ -1000,8 +1004,11 @@ function rememberRds(hz, st) {
   const ps = st.ps.trim();
   if (!hz || !ps) return;
   const old = rdsCache[hz];
-  if (old && old.ps === ps && old.pty === st.pty && old.pi === st.pi && (old.rt === st.rt || !st.rt)) return;
-  rdsCache[hz] = { ps, pty: st.pty, pi: st.pi, rt: st.rt || old?.rt || '', t: Date.now() };
+  // Messages from earlier visits stay, behind the ones heard now.
+  const rtList = [...st.rtList, ...(old?.rtList ?? []).filter((t) => !st.rtList.includes(t))].slice(0, 5);
+  const rt = st.rtList[0] || old?.rt || '';
+  if (old && old.ps === ps && old.pty === st.pty && old.pi === st.pi && old.rt === rt && (old.rtList ?? []).join('\n') === rtList.join('\n')) return;
+  rdsCache[hz] = { ps, pty: st.pty, pi: st.pi, rt, rtList, t: Date.now() };
   try {
     localStorage.setItem(RDS_CACHE_KEY, JSON.stringify(rdsCache));
   } catch { /* storage full: not critical */ }
@@ -1017,7 +1024,7 @@ function rdsName() {
 
 rds.onUpdate = () => {
   // Only a name that came in whole since tuning is trusted enough to keep.
-  if (rds.psComplete >= 1) rememberRds(rds.tunedTo, rds.state);
+  if (rds.psComplete >= 1 || (rds.state.rtList.length && rdsCache[rds.tunedTo])) rememberRds(rds.tunedTo, rds.state);
   updateRds();
 };
 function updateRds() {
@@ -1025,7 +1032,10 @@ function updateRds() {
   const cached = rdsCache[rds.tunedTo];
   // Until the station's own name is complete, show what it sent last time.
   const useCache = !!cached && rds.psComplete < 1;
-  const st = useCache ? { ...live, ps: cached.ps.padEnd(8), rt: live.rt || cached.rt, pty: live.pty ?? cached.pty, pi: live.pi ?? cached.pi } : live;
+  // Radiotext: the newest complete message; until one has come in, the one from last time.
+  const rt = live.rtList[0] || cached?.rt || live.rt;
+  const rtList = [...live.rtList, ...(cached?.rtList ?? []).filter((t) => !live.rtList.includes(t))].slice(0, 5);
+  const st = { ...live, rt, ...(useCache ? { ps: cached.ps.padEnd(8), pty: live.pty ?? cached.pty, pi: live.pi ?? cached.pi } : {}) };
   const on = settings.mode === 'WBFM' && !scanning && !sweeping && !job && radio?.isPlaying();
   const has = on && (st.ps.trim() || st.rt);
   $('rdsBadge').classList.toggle('off', !(on && live.groups > 0));
@@ -1034,6 +1044,10 @@ function updateRds() {
   $('rdsBox').classList.toggle('cached', useCache);
   $('rdsPs').textContent = st.ps;
   $('rdsRt').textContent = st.rt;
+  // Stations alternate several messages (song, traffic, website): the earlier ones stay below.
+  const hist = $('rdsHist');
+  hist.replaceChildren(...rtList.filter((t) => t !== st.rt).slice(0, 3).map((t) => Object.assign(document.createElement('div'), { textContent: t })));
+  hist.hidden = !hist.childElementCount;
   const meta = [];
   if (st.pty) meta.push(PTY_NAMES[st.pty]);
   if (st.pi !== null) meta.push(`PI ${st.pi.toString(16).toUpperCase().padStart(4, '0')}`);

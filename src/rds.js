@@ -47,7 +47,8 @@ function emptyState() {
   return {
     pi: null, // programme identification code
     ps: '', // programme service name (8 characters)
-    rt: '', // radiotext
+    rt: '', // radiotext: the last complete message (or the one coming in, until one is complete)
+    rtList: [], // the last few different complete messages, newest first
     pty: null,
     tp: false,
     ta: false,
@@ -305,6 +306,9 @@ export class RdsDecoder {
       }
     } else if (type === 2) {
       const ab = (b >> 4) & 1;
+      // A/B flips: a new message starts. The previous one stays shown until
+      // the new one is complete, so stations that alternate two sentences
+      // don't wipe the text every time.
       if (ab !== this.rtAb) {
         if (this.rtAb !== -1) this.rtBuf.fill(' ');
         this.rtAb = ab;
@@ -319,12 +323,29 @@ export class RdsDecoder {
         this.rtBuf[seg * n + k * 2 + 1] = String.fromCharCode(w & 0xff);
       });
       this.rtSeen |= 1 << seg;
+      const len = versionB ? 32 : 64;
       let text = '';
-      for (const ch of this.rtBuf.slice(0, versionB ? 32 : 64)) {
-        if (ch === '\r') break;
+      let end = len; // index of the end-of-message mark, if seen
+      for (let i = 0; i < len; i++) {
+        const ch = this.rtBuf[i];
+        if (ch === '\r') {
+          end = i;
+          break;
+        }
         text += rdsChar(ch.charCodeAt(0));
       }
-      this.set('rt', text.replace(/\s+/g, ' ').trim());
+      text = text.replace(/\s+/g, ' ').trim();
+      // Complete when every segment up to the one with the end mark (or all 16) came in.
+      const lastSeg = end < len ? Math.floor(end / n) : 15;
+      const need = (1 << (lastSeg + 1)) - 1;
+      const complete = (this.rtSeen & need) === need;
+      if (complete && text) {
+        this.set('rt', text);
+        const list = this.state.rtList;
+        if (list[0] !== text) this.set('rtList', [text, ...list.filter((t) => t !== text)].slice(0, 5));
+      } else if (!this.state.rtList.length) {
+        this.set('rt', text); // nothing complete yet: show what has come in so far
+      }
     } else if (type === 4 && !versionB && c !== null && d !== null && c !== undefined && d !== undefined) {
       const mjd = ((b & 3) << 15) | (c >> 1);
       const hour = ((c & 1) << 4) | (d >> 12);
