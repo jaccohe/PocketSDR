@@ -7,8 +7,9 @@
 // - EV1527 / PT2262: doorbells, PIR sensors, door contacts, cheap remotes.
 // - KlikAanKlikUit (new style): light switches and remotes.
 
-import { Channelizer } from './dsp.js';
+import { Channelizer, lowpass } from './dsp.js';
 import { TpmsDecoder } from './tpms.js';
+import { decodeMore, smokeGs558 } from './ism-protocols.js';
 
 export const ISM_FREQ = 433_920_000;
 export const ISM_RATE = 1_024_000;
@@ -28,6 +29,11 @@ export class PulseDetector {
     this.us = 1e6 / rate;
     this.onPacket = onPacket;
     this.minSamples = Math.max(1, Math.round(40 / this.us)); // shorter pulses are noise
+    // Envelope smoothing over about 8 µs, the same at every sample rate.
+    this.alpha = 1 - Math.exp(-this.us / 8);
+    // A pulse starts 3× (about 10 dB) above the noise. Real sensors outside
+    // or behind a wall are often not much stronger than that.
+    this.kon = 3;
     this.floor = 0;
     this.level = 0;
     this.high = false;
@@ -36,17 +42,18 @@ export class PulseDetector {
     this.gapFrom = 0; // when the last real pulse ended
     this.pulses = [];
     this.pulse = 0; // width of the last real pulse (samples), 0 = none yet
+    this.pulseStart = 0;
     this.peak = 0;
     this.avg = 0;
   }
 
   sample(a) {
-    this.avg += (a - this.avg) * 0.3;
+    this.avg += (a - this.avg) * this.alpha;
     a = this.avg;
     const t = ++this.t;
     if (this.floor === 0) this.floor = a || 1e-6;
     if (!this.high) this.floor += (a - this.floor) * 0.002;
-    const thr = Math.max(this.floor * 5, this.floor + (this.level - this.floor) * 0.3);
+    const thr = Math.max(this.floor * this.kon, this.floor + (this.level - this.floor) * 0.3);
     if (!this.high) {
       if (a > thr) {
         this.high = true;
@@ -61,12 +68,19 @@ export class PulseDetector {
     if (a > this.peak) this.peak = a;
     if (a >= thr * 0.7 && (t - this.edge) * this.us < 15000) return;
     this.high = false;
+    if (this.pulse && this.edge - this.gapFrom < this.minSamples) {
+      // A dip of a few µs inside a weak pulse: one pulse, not two.
+      this.pulse = t - this.pulseStart;
+      this.gapFrom = t;
+      return;
+    }
     const width = t - this.edge;
     if (width < this.minSamples) return; // a glitch: the gap goes on
     if (this.pulse) this.pulses.push([this.pulse * this.us, (this.edge - this.gapFrom) * this.us]);
     this.pulse = width;
+    this.pulseStart = this.edge;
     this.gapFrom = t;
-    this.level = this.level > this.floor * 5 ? this.level * 0.7 + this.peak * 0.3 : this.peak;
+    this.level = this.level > this.floor * this.kon ? this.level * 0.7 + this.peak * 0.3 : this.peak;
     if (this.pulses.length > 2000) this.flush();
   }
 
@@ -205,7 +219,7 @@ function thermometer(packet) {
     const hum = ((b[3] & 0x0f) << 4) | (b[4] >> 4);
     out.push({ kind: 'sensor', model: 'Nexus', id, channel, battery, temperature, humidity: hum > 0 && hum <= 100 ? hum : null });
   }
-  return out.length ? out : slowThermometer(packet);
+  return out;
 }
 
 /** EV1527 / PT2262: short pulse + long gap = 0, long pulse + short gap = 1. */
@@ -286,8 +300,46 @@ function kaku(packet) {
 export function decodePacket(packet) {
   const t = thermometer(packet);
   if (t.length) return t;
+  const more = decodeMore(packet);
+  if (more.length) return more;
+  const slow = slowThermometer(packet);
+  if (slow.length) return slow;
   const b = kaku(packet) ?? ev1527(packet);
-  return b ? [b] : [];
+  return b ? [b] : smokeGs558(packet);
+}
+
+// ---------- Unknown devices ----------
+
+/** The typical widths (µs) in a list: groups of values within 30% of each other. */
+function clusters(xs) {
+  const s = [...xs].sort((a, b) => a - b);
+  const groups = [];
+  let g = [];
+  for (const x of s) {
+    if (g.length && x > g[g.length - 1] * 1.3) {
+      groups.push(g);
+      g = [];
+    }
+    g.push(x);
+  }
+  if (g.length) groups.push(g);
+  const min = Math.max(2, xs.length * 0.08);
+  return groups.filter((c) => c.length >= min).map((c) => Math.round(median(c) / 10) * 10).slice(0, 3);
+}
+
+/**
+ * What a packet looks like, for devices the app doesn't know: the typical
+ * pulse and gap widths and how many pulses it has. Packets of one device
+ * get the same key, so they can be counted together.
+ */
+export function fingerprint(packet) {
+  const pulses = clusters(packet.map((p) => p[0]));
+  const gaps = clusters(packet.slice(0, -1).map((p) => p[1]).filter((g) => g < 12_000));
+  if (!pulses.length || !gaps.length) return null;
+  const bin = (v) => Math.round(Math.log(v) / Math.log(1.25));
+  const n = packet.length;
+  const size = n < 16 ? 0 : n < 40 ? 1 : n < 100 ? 2 : 3;
+  return { key: `${pulses.map(bin).join(',')}/${gaps.map(bin).join(',')}/${size}`, pulses, gaps, n };
 }
 
 // ---------- Receiver ----------
@@ -297,8 +349,9 @@ export class IsmReceiver {
     this.active = false;
     this.rate = 0;
     this.offset = ISM_FREQ - ISM_CENTER;
-    this.decim = 4;
+    this.decim = 2;
     this.devices = new Map(); // key -> device
+    this.unknown = new Map(); // fingerprint key -> { pulses, gaps, n, count, seen, first }
     this.onDevice = null; // (device, isNew) => void
     this.onUnknown = null; // (packet) => void
     this.stats = { packets: 0, decoded: 0 };
@@ -328,17 +381,45 @@ export class IsmReceiver {
 
   setup() {
     if (this.decim > 1) {
-      this.chan = new Channelizer(this.rate, this.offset, this.decim, 110_000, 15);
+      this.chan = new Channelizer(this.rate, this.offset, this.decim, 200_000, 15);
       this.det = new PulseDetector(this.chan.outRate, (p) => this.packet(p));
     } else {
       this.chan = 'direct';
       this.det = new PulseDetector(this.rate, (p) => this.packet(p));
     }
-    // Tyre pressure sensors (FSK) on the same channel.
-    this.tpms = new TpmsDecoder(this.chan === 'direct' ? this.rate : this.chan.outRate, (r) => this.device({ kind: 'tpms', ...r }));
+    // Tyre pressure sensors (FSK) on the same channel. They keep their
+    // frequency well, so they get a narrower channel (half the rate, ±110 kHz)
+    // with less noise than the wide one for the cheap OOK sensors.
+    const narrow = this.chan !== 'direct' && this.chan.outRate > 300_000;
+    const tpmsRate = this.chan === 'direct' ? this.rate : this.chan.outRate / (narrow ? 2 : 1);
+    this.tpms = new TpmsDecoder(tpmsRate, (r) => this.device({ kind: 'tpms', ...r }));
+    let half = null;
+    if (narrow) {
+      const h = lowpass(this.chan.outRate, 110_000, 15);
+      const bi = new Float32Array(h.length);
+      const bq = new Float32Array(h.length);
+      let pos = 0;
+      let odd = false;
+      half = (i, q) => {
+        bi[pos] = i;
+        bq[pos] = q;
+        if (++pos === h.length) pos = 0;
+        odd = !odd;
+        if (odd) return;
+        let si = 0;
+        let sq = 0;
+        for (let j = 0, p = pos; j < h.length; j++) {
+          si += bi[p] * h[j];
+          sq += bq[p] * h[j];
+          if (++p === h.length) p = 0;
+        }
+        this.tpms.sample(si, sq);
+      };
+    }
     this.out = (i, q) => {
       this.det.sample(Math.sqrt(i * i + q * q));
-      this.tpms.sample(i, q);
+      if (half) half(i, q);
+      else this.tpms.sample(i, q);
     };
   }
 
@@ -362,8 +443,28 @@ export class IsmReceiver {
   packet(p) {
     this.stats.packets++;
     const found = decodePacket(p);
-    if (!found.length) this.onUnknown?.(p);
+    if (!found.length) {
+      this.addUnknown(p);
+      this.onUnknown?.(p);
+    }
     for (const d of found) this.device(d);
+  }
+
+  addUnknown(p) {
+    const f = fingerprint(p);
+    if (!f) return;
+    const now = Date.now();
+    const u = this.unknown.get(f.key);
+    // One press or one transmission repeats itself; count it once per second.
+    if (u && now - u.seen < 1000) {
+      u.seen = now;
+      return;
+    }
+    this.unknown.set(f.key, { ...f, count: (u?.count ?? 0) + 1, seen: now, first: u?.first ?? now });
+    if (this.unknown.size > 60) {
+      const oldest = [...this.unknown.values()].sort((a, b) => a.seen - b.seen)[0];
+      this.unknown.delete(oldest.key);
+    }
   }
 
   device(d) {

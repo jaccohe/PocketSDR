@@ -308,10 +308,33 @@ export function bindAlertsTab(app) {
       li.append(head, text);
       ul.append(li);
     }
+    // Devices the app can't decode yet: heard at least twice, a second or more apart.
+    const unknown = [...app.ism.unknown.values()].filter((u) => u.count >= 2).sort((a, b) => b.seen - a.seen).slice(0, 20);
+    $('ismUnknownHead').hidden = !unknown.length;
+    const uk = $('ismUnknown');
+    uk.replaceChildren();
+    const us = (xs) => xs.map((x) => x.toLocaleString('nl-NL')).join(' / ');
+    for (const u of unknown) {
+      const li = document.createElement('li');
+      li.className = 'msg';
+      const head = document.createElement('div');
+      head.className = 'msg-head';
+      const what = document.createElement('span');
+      what.textContent = `Onbekend apparaat · ${u.count}× gehoord`;
+      const time = document.createElement('time');
+      time.textContent = ago(u.seen);
+      head.append(what, time);
+      const text = document.createElement('div');
+      text.className = 'msg-text';
+      text.textContent = `Pulsen ${us(u.pulses)} µs, pauzes ${us(u.gaps)} µs, ${u.n} pulsen per bericht`;
+      li.append(head, text);
+      uk.append(li);
+    }
     const running = app.job === 'ism';
+    const nothing = !sensors.length && !events.length && !tyres.length && !unknown.length;
     let st = '';
-    if (running && !sensors.length && !events.length && !tyres.length) st = 'Luisteren op 433,92 MHz… zodra een thermometer of knop iets zendt, verschijnt hij hier.';
-    else if (!running && !sensors.length && !events.length && !tyres.length) st = 'Druk op Start om apparaten in de buurt te zoeken.';
+    if (running && nothing) st = 'Luisteren op 433,92 MHz… zodra een thermometer of knop iets zendt, verschijnt hij hier. Veel thermometers zenden maar eens per minuut.';
+    else if (!running && nothing) st = 'Druk op Start om apparaten in de buurt te zoeken.';
     else if (running && app.ism.stats.packets > app.ism.stats.decoded) st = `${app.ism.stats.packets - app.ism.stats.decoded} signalen gehoord van apparaten die de app (nog) niet kent.`;
     $('ismState').textContent = st;
   }
@@ -320,10 +343,16 @@ export function bindAlertsTab(app) {
     if (d.kind === 'button') {
       const text = d.model === 'KlikAanKlikUit'
         ? `Afzender ${d.id}, knop ${d.button + 1}${d.group ? ' (groep)' : ''}: ${d.on ? 'aan' : 'uit'}`
-        : `Code ${d.code} (deurbel, knop of sensor)`;
-      events.unshift({ model: d.model === 'KlikAanKlikUit' ? 'KlikAanKlikUit' : 'Knop of deurbel', text, time: d.seen });
+        : d.model === 'Rookmelder'
+          ? `Rookmelder ${d.id}, eenheid ${d.button} (alarm of test)`
+          : `Code ${d.code} (deurbel, knop of sensor)`;
+      const what = d.model === 'KlikAanKlikUit' || d.model === 'Rookmelder' ? d.model : 'Knop of deurbel';
+      events.unshift({ model: what, text, time: d.seen });
       if (events.length > 100) events.length = 100;
     }
+    if (visible && kind === 'ism') renderIsm();
+  };
+  app.ism.onUnknown = () => {
     if (visible && kind === 'ism') renderIsm();
   };
 
