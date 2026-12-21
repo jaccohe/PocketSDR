@@ -13,6 +13,7 @@ import { BurstDetector, burstFrequency, readAfterSync, readUnknown } from './fsk
 import { FSK_MODES, decodeFsk, decodeSrdOok, encodeBresser6, encodeLacrosse, encodeOlympia } from './srd-protocols.js';
 import { TC_SYNC, S_SYNC, TC_US, S_US, TC_MAX_BITS, S_MAX_BITS, decodeTC, decodeS, encodeT } from './wmbus.js';
 import { bytesOf } from './ism-protocols.js';
+import { TAPO_US, TapoDecoder, tapoDevices, encodeTapo } from './tapo.js';
 
 export const SRD_RATE = 1_024_000;
 export const SRD_CENTER = 868_620_000;
@@ -37,6 +38,7 @@ export function meterMain(m) {
   return null;
 }
 
+const TAPO_HEX = /^332CA(D4C|CCD)/;
 const bitText = (bits) => bits.join('');
 const hexText = (bits) => [...bytesOf(bits)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 
@@ -46,6 +48,7 @@ export class SrdReceiver extends IsmReceiver {
     this.prefix = '868:';
     this.step = 5 * 60_000; // more values per point than on 433 MHz, so fewer points
     this.stats.bursts = 0;
+    this.tapo = new TapoDecoder();
   }
 
   setup() {
@@ -162,6 +165,14 @@ export class SrdReceiver extends IsmReceiver {
       }
       if (seen.size) return;
     }
+    const { frame, weak } = this.tapo.burst(b);
+    if (frame) {
+      for (const d of tapoDevices(frame)) this.device(d);
+      // The app used to list these signals as unknown.
+      for (const [k, u] of this.unknown) if (u.fsk && TAPO_HEX.test(u.messages?.[0]?.hex ?? '')) this.unknown.delete(k);
+      return;
+    }
+    if (weak && [...this.devices.values()].some((d) => d.kind === 'home')) return;
     for (const h of readAfterSync(b, S_US, S_SYNC, S_MAX_BITS)) {
       const r = decodeS(h.bits);
       if (r) {
@@ -229,6 +240,9 @@ const bcdLe = (v, n) => Array.from({ length: n }, (_, i) => {
   const d = Math.floor(v / 100 ** i) % 100;
   return (Math.floor(d / 10) << 4) | (d % 10);
 });
+const TAPO_HUB = [0xbc, 0x07, 0x1d, 0x00, 0x00, 0x01];
+const TAPO_SENSOR = [0xbc, 0x07, 0x1d, 0x00, 0x00, 0x02];
+const TAPO_BEACON = [0x00, ...TAPO_HUB, 0x03, 0x01, 0x80, 0x10, 0x7a, 0x01, 0x01];
 const makerBytes = (s) => {
   const m = [...s].reduce((a, c) => a * 32 + c.charCodeAt(0) - 64, 0);
   return [m & 255, m >> 8];
@@ -242,7 +256,7 @@ export function demoMeter(code, id, type, count, records) {
 
 /**
  * Demo: a weather station, a freezer thermometer, a door contact, a water
- * meter that sends openly and a gas meter that doesn't.
+ * meter that sends openly, a gas meter that doesn't and a Tapo hub with a sensor.
  */
 export function srdDemo(amplitude = 0.2) {
   let bursts = [];
@@ -252,7 +266,7 @@ export function srdDemo(amplitude = 0.2) {
   let lastRate = 0;
   let open = false;
   const make = (t) => {
-    const n = k++ % 8;
+    const n = k++ % 10;
     const wind = 4 + Math.sin(t / 40) * 2;
     const st = { wind, gust: wind * 1.6, windDir: 225 };
     if (n === 0 || n === 4) return { us: 122, hz: 868_300_000, dev: 45_000, bits: fskBits(encodeBresser6(0x188002c3, { ...st, temperature: 6.4 + Math.sin(t / 60), humidity: 84 })) };
@@ -263,6 +277,7 @@ export function srdDemo(amplitude = 0.2) {
       return { us: 366, hz: 868_440_000, dev: 25_000, bits: fskBits(encodeOlympia(0x4c21a7, open)) };
     }
     if (n === 6) return { us: 10, hz: 868_950_000, dev: 50_000, bits: demoMeter('DME', 61742035, 7, k, [0x0c, 0x13, ...bcdLe(482_310 + Math.floor(t / 20), 4), 0x02, 0x5a, 0x73, 0x00]) };
+    if (n >= 8) return { us: TAPO_US, hz: 868_330_000, dev: 25_000, bits: n === 8 ? encodeTapo(TAPO_BEACON) : encodeTapo([0xd9, ...TAPO_HUB, ...TAPO_SENSOR, ...Array.from({ length: 27 }, (_, i) => (i * 89 + k * 7) & 255)], true) };
     return { us: 10, hz: 868_950_000, dev: 50_000, bits: demoMeter('FLO', 30514877, 3, k, null) };
   };
   const gen = (first, rate, center, I, Q) => {

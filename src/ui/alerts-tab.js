@@ -272,6 +272,8 @@ export function bindAlertsTab(app) {
     return `${kind} ${d.id}`;
   }
 
+  const homeName = (d) => s.ismNames[d.key] || `${d.model}${d.beacon ? ' (waarschijnlijk de hub)' : ''}`;
+
   const num = (v, digits = 1, min = 0) => v.toLocaleString('nl-NL', { minimumFractionDigits: min, maximumFractionDigits: digits });
   /** The big number on a sensor's card. */
   function headline(d) {
@@ -416,6 +418,26 @@ export function bindAlertsTab(app) {
       li.append(name, val, meta);
       ml.append(li);
     }
+    // Smart home links the app recognises but can't read.
+    const home = devs.filter((d) => d.kind === 'home').sort((a, b) => stale(a) - stale(b) || b.count - a.count).slice(0, 40);
+    const hl = $('homeList');
+    hl.replaceChildren();
+    for (const d of home) {
+      const li = document.createElement('li');
+      if (now - d.seen < 3000) li.classList.add('fresh');
+      if (stale(d)) li.classList.add('stale');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => openSensor(d.key));
+      const name = document.createElement('span');
+      name.textContent = homeName(d);
+      const val = document.createElement('span');
+      val.className = 'locked';
+      val.textContent = '🔒 versleuteld';
+      const meta = document.createElement('small');
+      meta.textContent = `${d.id} · ${ago(d.seen)} · ${d.count}×`;
+      li.append(name, val, meta);
+      hl.append(li);
+    }
     const ul = $('ismEvents');
     ul.replaceChildren();
     for (const e of events.slice(0, 50)) {
@@ -503,6 +525,10 @@ export function bindAlertsTab(app) {
         what.textContent = `${f.d.icon} ${s.ismNames[f.d.key] || `${f.d.model} ${f.d.maker}`}`;
         val.textContent = main ? `${num(main.v, main.digits)} ${main.unit}` : f.d.encrypted ? '🔒' : '';
         li.addEventListener('click', () => openSensor(f.d.key));
+      } else if (f.d.kind === 'home') {
+        what.textContent = `🏠 ${homeName(f.d)}`;
+        val.textContent = '🔒';
+        li.addEventListener('click', () => openSensor(f.d.key));
       } else {
         what.textContent = `🔘 ${f.d.model} ${f.d.code ?? ''}`;
         val.textContent = `${f.d.count}×`;
@@ -515,13 +541,14 @@ export function bindAlertsTab(app) {
       section('New', fresh.length, '🆕'),
       section('Sensors', sensors.length, '🌡'),
       section('Meters', meters.length, '🔢'),
+      section('Home', home.length, '🏠'),
       section('Events', events.length, '🔘'),
       section('Tyres', tyres.length, '🚗'),
       section('Unknown', unknown.length, '❓'),
     ].filter(Boolean);
     $('ismSummary').textContent = parts.join('   ');
     const running = running0();
-    const nothing = !sensors.length && !events.length && !tyres.length && !meters.length && !unknown.length;
+    const nothing = !sensors.length && !events.length && !tyres.length && !meters.length && !home.length && !unknown.length;
     let st = '';
     if (cur === BANDS.srd && running) {
       st = nothing
@@ -674,7 +701,7 @@ export function bindAlertsTab(app) {
 
   function renderSrd(d) {
     $('ismDlgSignal').hidden = !d.packet;
-    $('ismDlgTitle').textContent = d.kind === 'meter' ? `${d.icon} ${s.ismNames[d.key] || d.model}` : sensorName(d);
+    $('ismDlgTitle').textContent = d.kind === 'meter' ? `${d.icon} ${s.ismNames[d.key] || d.model}` : d.kind === 'home' ? homeName(d) : sensorName(d);
     for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
     const list = metricsOf(d);
     const m = list.find((x) => x.id === metric) ?? list[0];
@@ -696,7 +723,8 @@ export function bindAlertsTab(app) {
     const vs = pts.map((p) => p[1]);
     const f = (v) => `${num(v, m.decimals)}${m.unit}`;
     let st = 'Nog geen metingen in deze periode.';
-    if (!m) st = d.encrypted ? 'Deze meter versleutelt zijn stand. Alleen de eigenaar en de netbeheerder kunnen hem lezen.' : 'Deze meter zendt geen stand die de app kan lezen.';
+    if (d.kind === 'home') st = 'Deze berichten zijn versleuteld. Je ziet dat het apparaat er is en wanneer het zendt, niet wat het meet. Vergelijk het adres met het MAC-adres in de Tapo-app om te zien of het van jou is.';
+    else if (!m) st = d.encrypted ? 'Deze meter versleutelt zijn stand. Alleen de eigenaar en de netbeheerder kunnen hem lezen.' : 'Deze meter zendt geen stand die de app kan lezen.';
     else if (pts.length && m.total) st = `Nu ${f(vs[vs.length - 1])} · in deze periode ${f(Math.max(0, vs[vs.length - 1] - vs[0]))} erbij`;
     else if (pts.length) st = `Laatste ${f(vs[vs.length - 1])} · laagste ${f(Math.min(...vs))} · hoogste ${f(Math.max(...vs))}`;
     if (m?.id === 'w' && d.gust !== undefined) st += ` · windstoten nu ${num(d.gust)} km/h`;
@@ -707,7 +735,7 @@ export function bindAlertsTab(app) {
       x.returnTemp !== undefined && `retour ${num(x.returnTemp)} °C`, x.power !== undefined && x.volume !== undefined && `${num(x.power)} W`,
     ].filter(Boolean);
     $('ismDlgMeta').textContent = [
-      d.kind === 'meter' ? `${d.maker} · meternummer ${d.id}` : `${d.model} · id ${d.id}${d.channel !== undefined ? ` · kanaal ${d.channel}` : ''}`,
+      d.kind === 'meter' ? `${d.maker} · meternummer ${d.id}` : `${d.model} · ${d.kind === 'home' ? 'adres' : 'id'} ${d.id}${d.channel !== undefined ? ` · kanaal ${d.channel}` : ''}`,
       ...more,
       `${d.count}× gehoord, eerst ${new Date(d.first).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`,
     ].join(' · ');

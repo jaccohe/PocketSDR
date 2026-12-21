@@ -148,7 +148,8 @@ export const hexBits = (h) => [...h].flatMap((c) => [...parseInt(c, 16).toString
 /**
  * Finds every place in burst `b` where the bits `sync` (at `us` µs per bit)
  * fit, best first, and reads up to `max` bits after each.
- * Returns [{ bits, score, at, spread }].
+ * Returns [{ bits, soft, score, at, spread }]; `soft` holds for every bit how far
+ * it is on the side of 1 (about +1) or 0 (about -1).
  */
 export function readAfterSync(b, us, sync, max, { minScore = 0.8, tries = 6 } = {}) {
   const T = (us * b.rate) / 1e6;
@@ -189,13 +190,14 @@ export function readAfterSync(b, us, sync, max, { minScore = 0.8, tries = 6 } = 
   return best.map((h) => {
     const info = {};
     const bits = slice(avg, h.x + N * T, T, h.mid, h.amp, max, info);
-    return { score: h.score, at: h.x, bits, spread: info.spread };
+    return { score: h.score, at: h.x, bits, soft: info.soft, spread: info.spread };
   });
 }
 
 /** Bits from position `x` on, following small differences in bit rate at every edge. */
 function slice(avg, x, T, mid, amp, max, info = {}) {
   const bits = [];
+  const soft = [];
   let off = 0;
   const w = T * 0.8;
   let prev = null;
@@ -210,9 +212,11 @@ function slice(avg, x, T, mid, amp, max, info = {}) {
       x -= Math.max(-0.5, Math.min(0.5, bit ? e : -e)) * T * 0.12;
     }
     bits.push(bit);
+    soft.push(Math.max(-1.5, Math.min(1.5, v / amp)));
     prev = bit;
     x += T;
   }
+  info.soft = soft;
   // How far the first bits are from two clean tones: 0 is perfect, noise is near 1.
   info.spread = Math.sqrt(off / Math.max(1, Math.min(40, bits.length)));
   return bits;

@@ -77,11 +77,24 @@ if (files.length) {
 }
 else {
   const { default: assert } = await import('node:assert/strict');
+  const { TapoDecoder, parseTapo, encodeTapo } = await import('../src/tapo.js');
   const { readRecords } = await import('../src/wmbus.js');
   // Data records: volume in litres (BCD), last month's volume (skipped), flow temperature, an error code.
   assert.deepEqual(readRecords(Uint8Array.from([0x2f, 0x2f, 0x0c, 0x13, 0x10, 0x23, 0x48, 0x00, 0x4c, 0x13, 0x99, 0x99, 0x99, 0x00, 0x02, 0x5a, 0x73, 0x00, 0x0a, 0x5e, 0xee, 0xee])), { volume: 482.31, flowTemp: 11.5 });
   assert.deepEqual(readRecords(Uint8Array.from([0x04, 0x06, 0xd2, 0x04, 0x00, 0x00, 0x02, 0x2b, 0xf6, 0xff])), { energy: 1234, power: -10 });
   assert.deepEqual(readRecords(Uint8Array.from([0x0c, 0x13, 0x10])), {}, 'cut off');
+  // Tapo's short message, eight times with other wrong bits each time: adding them up gives the right one.
+  {
+    const good = encodeTapo([0x00, 0xbc, 0x07, 0x1d, 0x00, 0x00, 0x01, 0x03, 0x01, 0x80, 0x10, 0x7a, 0x01, 0x01]).slice(64 + 33, 64 + 33 + 136);
+    const dec = new TapoDecoder();
+    let r = null;
+    for (let k = 0; k < 8; k++) {
+      const soft = good.map((x, i) => ((i * 7 + k * 5) % 41 === 0 ? -1 : 1) * (x ? 1 : -1));
+      assert.equal(parseTapo(soft), null, 'wrong bits never pass');
+      r ??= dec.plain(soft);
+    }
+    assert.deepEqual(r?.addresses, ['BC:07:1D:00:00:01']);
+  }
   // The demo through the whole receiver, clean and with noise.
   for (const s of [0.01, 0.08]) {
     const rx = receiver();
@@ -90,7 +103,7 @@ else {
     const I = new Float32Array(N);
     const Q = new Float32Array(N);
     let busy = 0;
-    const secs = 28;
+    const secs = 34;
     for (let k = 0; k * N < SRD_RATE * secs; k++) {
       gen(k * N, SRD_RATE, SRD_CENTER, I, Q);
       for (let i = 0; i < N; i++) {
@@ -103,7 +116,7 @@ else {
     }
     const d = [...rx.devices.values()];
     const get = (re) => d.find((x) => re.test(x.key));
-    assert.equal(d.length, 5, `five devices at noise ${s}: ${d.map((x) => x.key)}`);
+    assert.equal(d.length, 7, `seven devices at noise ${s}: ${d.map((x) => x.key)}`);
     const station = get(/Bresser 6/);
     assert.ok(Math.abs(station.temperature - 6.4) < 1.2 && station.rain === 312.4 && station.humidity === 84 && station.windDir === 225, 'weather station');
     assert.ok(get(/TX29/).temperature < -17, 'below zero');
@@ -112,6 +125,7 @@ else {
     assert.equal(water.id, '61742035');
     assert.ok(water.values.volume >= 482.31 && water.values.flowTemp === 11.5 && !water.encrypted);
     assert.ok(get(/Flonidan/).encrypted && !get(/Flonidan/).values, 'encrypted meter');
+    assert.ok(get(/Tapo:BC:07:1D:00:00:01/).beacon && !get(/Tapo:BC:07:1D:00:00:02/).beacon, 'Tapo hub and sensor');
     assert.equal([...rx.unknown.values()].filter((u) => u.count > 1).length, 0, 'no ghosts');
     console.log(`noise ${s}: ${d.length} devices, ${rx.stats.bursts} bursts, ${Math.round(busy / secs / 10)}% of one core`);
   }
