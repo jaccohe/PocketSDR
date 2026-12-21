@@ -295,6 +295,8 @@ footer { padding: 1rem; }
 .found-list button.current { border-color: var(--accent); }
 .found-list .f { font-variant-numeric: tabular-nums; font-weight: 700; }
 .found-list .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.found-list .n.cached { opacity: .7; }
+.rds.cached .rds-ps { opacity: .6; }
 .found-list .n.pending { color: var(--muted); font-style: italic; }
 .found-list .n small { color: var(--muted); display: block; font-size: .72rem; }
 .found-list .bars { color: var(--ok); letter-spacing: -.1em; font-size: .8rem; }
