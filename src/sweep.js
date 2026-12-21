@@ -3,6 +3,7 @@
 
 import { FFT } from '@jtarrio/signals/dsp/fft.js';
 import { makeBlackmanWindow } from '@jtarrio/signals/dsp/coefficients.js';
+import { LANDMARKS, modeFor } from './sweep-id.js';
 
 // 2.4 MS/s is the highest rate an RTL-SDR runs at without dropping samples.
 export const SWEEP_RATE = 2_400_000;
@@ -12,6 +13,16 @@ export const BIN_HZ = SWEEP_RATE / SWEEP_FFT; // ~2.3 kHz per bin
 const EDGE = SWEEP_FFT / 8;
 export const USED_BINS = SWEEP_FFT - 2 * EDGE;
 export const HOP_HZ = USED_BINS * BIN_HZ; // 1.8 MHz
+
+// Signal detection: a signal is a run of bins this far above the local noise floor.
+const SIG_DB = 10;
+// A signal counts as "not there before" if the previous sweep saw less than this.
+const GONE_DB = 4;
+// Dips of up to this many bins (~12 kHz) inside one signal don't split it.
+const GAP_BINS = 5;
+// How long a new signal keeps its "nieuw" mark.
+export const NEW_MS = 3 * 60_000;
+const NEW_BUCKET = 10e3;
 
 export const BANDS = [
   { id: 'full', name: 'Volledig bereik', start: 24e6, stop: 1766e6 },
@@ -24,23 +35,6 @@ export const BANDS = [
   { id: '70cm', name: '70cm amateur + PMR446', start: 430e6, stop: 447e6 },
   { id: 'ism', name: '433/868 MHz (sensoren)', start: 433e6, stop: 870e6 },
   { id: 'custom', name: 'Eigen bereik…', start: 0, stop: 0 },
-];
-
-// Shown as labels on the sweep display so you know where you are.
-const LANDMARKS = [
-  { name: '27MC', start: 26.565e6, stop: 27.405e6 },
-  { name: 'FM', start: 87.5e6, stop: 108e6 },
-  { name: 'Lucht', start: 108e6, stop: 137e6 },
-  { name: '2m', start: 144e6, stop: 146e6 },
-  { name: 'Marifoon', start: 156e6, stop: 163e6 },
-  { name: 'DAB+', start: 174e6, stop: 240e6 },
-  { name: '70cm', start: 430e6, stop: 440e6 },
-  { name: '433', start: 433.05e6, stop: 434.79e6 },
-  { name: 'PMR', start: 446e6, stop: 446.2e6 },
-  { name: '868', start: 863e6, stop: 870e6 },
-  { name: 'GSM', start: 925e6, stop: 960e6 },
-  { name: 'ADS-B', start: 1089e6, stop: 1091e6 },
-  { name: 'GPS', start: 1574e6, stop: 1577e6 },
 ];
 
 // Marine VHF (marifoon) channels. Ships transmit on the "ship" frequency;
@@ -188,6 +182,11 @@ export class SweepView {
     this.marker = null;
     this.hop = null;
     this.peakHold = false;
+    this.signals = []; // from detect(): strongest first
+    this.selected = null; // the signal around the marker
+    this.baseline = null; // signals of the last sweep in an earlier session, see snapshot()
+    this.newAt = new Map();
+    this.top = 0;
     this.dirty = true;
     this.onSelect = null;
     this.onViewChange = null;
@@ -212,6 +211,13 @@ export class SweepView {
     if (!this.data || this.start !== start || this.data.length !== nBins) {
       this.data = new Float32Array(nBins).fill(NaN);
       this.peak = new Float32Array(nBins).fill(NaN);
+      // The measurement before the current one, per bin: "the previous sweep".
+      this.prev = new Float32Array(nBins).fill(NaN);
+      this.hopFloor = new Float32Array(hops).fill(NaN);
+      this.newAt = new Map();
+      this.signals = [];
+      this.selected = null;
+      this.baseline = null;
       this.floor = null;
     }
     this.start = start;
@@ -236,12 +242,147 @@ export class SweepView {
     const EDGE_BINS = (SWEEP_FFT - USED_BINS) / 2;
     for (let k = 0; k < USED_BINS; k++) {
       const v = db[EDGE_BINS + k];
+      this.prev[base + k] = this.data[base + k];
       this.data[base + k] = v;
       const p = this.peak[base + k];
       this.peak[base + k] = Number.isNaN(p) ? v : Math.max(p, v);
     }
+    this.hopFloor[n] = percentile(this.data.subarray(base, base + USED_BINS), 0.2);
+    this.findNew(n);
     this.hop = this.hopCenter(n);
     this.dirty = true;
+  }
+
+  /** Noise floor around hop n: low over ~16 MHz, so a wide signal (DAB+) can't lift it. */
+  localFloor(n) {
+    const vals = [];
+    for (let k = Math.max(0, n - 4); k <= Math.min(this.hops - 1, n + 4); k++) {
+      if (Number.isFinite(this.hopFloor[k])) vals.push(this.hopFloor[k]);
+    }
+    if (!vals.length) return NaN;
+    vals.sort((a, b) => a - b);
+    // The second lowest, so one odd hop doesn't pull it down; with few hops the lowest.
+    return vals[vals.length >= 4 ? 1 : 0];
+  }
+
+  /** Runs of bins at least SIG_DB above the local floor, between bins i0 and i1. */
+  findRuns(i0, i1, arr = this.data) {
+    const out = [];
+    let cur = null;
+    let gap = 0;
+    let hop = -1;
+    let fl = NaN;
+    for (let i = i0; i < i1; i++) {
+      const h = Math.floor(i / USED_BINS);
+      if (h !== hop) {
+        hop = h;
+        fl = this.localFloor(h);
+      }
+      const v = arr[i];
+      if (Number.isFinite(v) && v - fl >= SIG_DB) {
+        if (!cur) cur = { a: i, b: i, peak: i, db: v - fl, level: v };
+        cur.b = i;
+        if (v - fl > cur.db) Object.assign(cur, { db: v - fl, peak: i, level: v });
+        gap = 0;
+      } else if (cur && (!Number.isFinite(v) || ++gap > GAP_BINS)) {
+        out.push(cur);
+        cur = null;
+        gap = 0;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  binHz(i) {
+    return this.start + i * BIN_HZ;
+  }
+
+  toSignal(r) {
+    // A wide signal (DAB+, digital tv) has a flat top: its middle says more than its highest bin.
+    const wide = (r.b - r.a + 1) * BIN_HZ > 300e3;
+    const s = {
+      hz: this.binHz(wide ? Math.round((r.a + r.b) / 2) : r.peak),
+      start: this.binHz(r.a) - BIN_HZ / 2,
+      stop: this.binHz(r.b) + BIN_HZ / 2,
+      width: (r.b - r.a + 1) * BIN_HZ,
+      db: r.db,
+      level: r.level,
+    };
+    s.isNew = this.isNew(s);
+    return s;
+  }
+
+  /** Marks signals in hop n that the previous sweep didn't see. */
+  findNew(n) {
+    const base = n * USED_BINS;
+    const fl = this.localFloor(n);
+    const covered = this.baseline?.hops?.[n] === '1';
+    for (const r of this.findRuns(base, base + USED_BINS)) {
+      let seen = false;
+      let before = -Infinity;
+      // Look at the whole signal and a bit around it: bursty signals (ADS-B)
+      // light up a different part each time, which isn't something new.
+      for (let i = Math.max(0, r.a - 2 * GAP_BINS); i <= Math.min(this.prev.length - 1, r.b + 2 * GAP_BINS); i++) {
+        const p = this.prev[i];
+        if (Number.isFinite(p)) {
+          seen = true;
+          before = Math.max(before, p);
+        }
+      }
+      const hz = this.binHz(r.peak);
+      let fresh;
+      if (seen) fresh = before - fl < GONE_DB;
+      else if (covered) fresh = !this.baseline.sigs.some(([a, b]) => a <= hz + 15e3 && b >= hz - 15e3);
+      else continue;
+      if (fresh) this.newAt.set(Math.round(hz / NEW_BUCKET), Date.now());
+    }
+  }
+
+  isNew(sig, now = Date.now()) {
+    for (let k = Math.round(sig.start / NEW_BUCKET); k <= Math.round(sig.stop / NEW_BUCKET); k++) {
+      const t = this.newAt.get(k);
+      if (t !== undefined && now - t < NEW_MS) return true;
+    }
+    return false;
+  }
+
+  /** Finds all signals in what has been measured, strongest first. */
+  detect() {
+    if (!this.data) return [];
+    const now = Date.now();
+    for (const [k, t] of this.newAt) if (now - t >= NEW_MS) this.newAt.delete(k);
+    this.signals = this.findRuns(0, this.data.length)
+      .map((r) => this.toSignal(r))
+      .sort((a, b) => b.db - a.db);
+    if (this.selected) this.selected = this.signalAt(this.marker) ?? this.selected;
+    this.dirty = true;
+    return this.signals;
+  }
+
+  /** The detected signal that covers hz (with a little margin), or null. */
+  signalAt(hz) {
+    if (hz === null) return null;
+    const m = 2 * BIN_HZ;
+    let best = null;
+    for (const s of this.signals) {
+      if (hz >= s.start - m && hz <= s.stop + m && (!best || s.db > best.db)) best = s;
+    }
+    return best;
+  }
+
+  /** What to remember of this sweep for the next session: its signals and which hops were measured. */
+  snapshot() {
+    if (!this.data) return null;
+    let hops = '';
+    for (let n = 0; n < this.hops; n++) hops += Number.isFinite(this.hopFloor[n]) ? '1' : '0';
+    if (!hops.includes('1')) return null;
+    const sigs = this.signals.slice(0, 2000).map((s) => [Math.round(s.start), Math.round(s.stop)]);
+    return { key: this.rangeKey(), at: Date.now(), hops, sigs };
+  }
+
+  rangeKey() {
+    return `${Math.round(this.start)}:${this.hops}`;
   }
 
   clearPeak() {
@@ -349,6 +490,7 @@ export class SweepView {
 
   select(hz) {
     this.marker = hz;
+    this.selected = this.signalAt(hz);
     this.dirty = true;
     this.onSelect?.(hz, this.levelAt(hz));
   }
@@ -380,27 +522,54 @@ export class SweepView {
     const span = this.viewStop - this.viewStart;
     const xOf = (hz) => ((hz - this.viewStart) / span) * w;
 
-    // Known bands as faint labelled areas.
-    ctx.font = `${Math.round(h / 16)}px system-ui, sans-serif`;
+    // Band names in rows above the spectrum, each centred over a bracket that
+    // spans its band. Important bands claim a place first; a name that doesn't
+    // fit in any row is left out (zoom in to see it).
+    const fontPx = Math.round(h / 18);
+    ctx.font = `${fontPx}px system-ui, sans-serif`;
     ctx.textBaseline = 'top';
-    // Up to three rows of labels so neighbouring bands don't hide each other.
-    const fontPx = Math.round(h / 16);
-    const rowEnd = [-Infinity, -Infinity, -Infinity];
-    for (const b of LANDMARKS) {
-      if (b.stop < this.viewStart || b.start > this.viewStop) continue;
-      const x1 = xOf(b.start);
-      const x2 = xOf(b.stop);
-      if (Math.min(w, x2) - Math.max(0, x1) < 1 && x2 - x1 >= 1) continue;
-      ctx.fillStyle = 'rgba(210,153,34,0.08)';
-      ctx.fillRect(x1, 0, Math.max(1, x2 - x1), h);
-      // Keep the label on screen, also when the band is at the very edge.
+    const rowH = fontPx + 9;
+    const rows = [[], [], []];
+    const placed = [];
+    const shown = LANDMARKS.filter((b) => b.stop >= this.viewStart && b.start <= this.viewStop)
+      .sort((a, b) => a.prio - b.prio || a.stop - a.start - (b.stop - b.start));
+    for (const b of shown) {
+      const c1 = Math.max(0, xOf(b.start));
+      const c2 = Math.min(w, xOf(b.stop));
       const lw = ctx.measureText(b.name).width;
-      const lx = Math.max(2, Math.min(x1 + 2, w - lw - 2));
-      const row = rowEnd.findIndex((end) => lx >= end + 6);
+      const lx = Math.max(2, Math.min(w - lw - 2, (c1 + c2) / 2 - lw / 2));
+      const L = Math.min(lx, c1) - 5;
+      const R = Math.max(lx + lw, c2) + 5;
+      const row = rows.findIndex((list) => list.every(([l, r]) => R < l || L > r));
       if (row < 0) continue;
-      ctx.fillStyle = 'rgba(210,153,34,0.7)';
-      ctx.fillText(b.name, lx, 4 + row * (fontPx + 3));
-      rowEnd[row] = lx + lw;
+      rows[row].push([L, R]);
+      placed.push({ b, row, lx, c1, c2 });
+    }
+    const used = placed.length ? Math.max(...placed.map((p) => p.row)) + 1 : 0;
+    const top = used ? used * rowH + 4 : 0;
+    this.top = top;
+    for (const p of placed) {
+      ctx.fillStyle = 'rgba(210,153,34,0.07)';
+      ctx.fillRect(p.c1, top, Math.max(1, p.c2 - p.c1), h - top);
+      const y = 3 + p.row * rowH;
+      ctx.fillStyle = 'rgba(230,170,50,0.9)';
+      ctx.fillText(p.b.name, p.lx, y);
+      // The bracket under the name: where the band starts and ends.
+      const by = Math.round(y + fontPx + 3) + 0.5;
+      const x1 = Math.round(p.c1) + 0.5;
+      const x2 = Math.round(Math.max(p.c1 + 2, p.c2)) + 0.5;
+      ctx.strokeStyle = 'rgba(230,170,50,0.6)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x1, by + 3);
+      ctx.lineTo(x1, by);
+      ctx.lineTo(x2, by);
+      ctx.lineTo(x2, by + 3);
+      ctx.stroke();
+    }
+    if (top) {
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(0, top - 1, w, 1);
     }
 
     // Grid on round frequencies.
@@ -421,9 +590,15 @@ export class SweepView {
       this.estimateFloor();
       const MIN = (this.floor ?? -60) - 8;
       const MAX = MIN + 55;
-      const yOf = (v) => h - ((v - MIN) / (MAX - MIN)) * h;
+      const yOf = (v) => top + (1 - (v - MIN) / (MAX - MIN)) * (h - top);
+      if (this.selected) {
+        ctx.fillStyle = 'rgba(255,80,80,0.12)';
+        const x1 = xOf(this.selected.start);
+        ctx.fillRect(x1, top, Math.max(2, xOf(this.selected.stop) - x1), h - top);
+      }
       if (this.peakHold) this.trace(this.peak, xOf, yOf, w, h, 'rgba(255,200,80,0.55)', null);
       this.trace(this.data, xOf, yOf, w, h, '#7fd6ff', 'rgba(127,214,255,0.12)');
+      this.drawNew(xOf, yOf, w, h);
     }
 
     // Where the sweep is now.
@@ -442,6 +617,35 @@ export class SweepView {
       ctx.lineTo(x, h);
       ctx.stroke();
     }
+  }
+
+  /** A green mark above every signal that the previous sweep didn't have. */
+  drawNew(xOf, yOf, w, h) {
+    const fresh = this.signals.filter((s) => s.isNew && s.stop >= this.viewStart && s.start <= this.viewStop);
+    if (!fresh.length) return;
+    const ctx = this.ctx;
+    const fontPx = Math.round(h / 22);
+    ctx.font = `bold ${fontPx}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    const taken = [];
+    for (const s of fresh) {
+      const x = xOf(s.hz);
+      const y = Math.max(this.top + fontPx + 12, yOf(s.level) - 4);
+      ctx.fillStyle = '#3fdc6e';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - 5, y - 8);
+      ctx.lineTo(x + 5, y - 8);
+      ctx.closePath();
+      ctx.fill();
+      const tw = ctx.measureText('nieuw').width;
+      if (taken.every(([l, r]) => x + tw / 2 + 4 < l || x - tw / 2 - 4 > r)) {
+        taken.push([x - tw / 2, x + tw / 2]);
+        ctx.fillText('nieuw', Math.max(tw / 2, Math.min(w - tw / 2, x)), y - 9);
+      }
+    }
+    ctx.textAlign = 'start';
   }
 
   /** Channel numbers (27 MC, marifoon) along the bottom once zoomed in far enough. */
@@ -502,7 +706,7 @@ export class SweepView {
         open = false;
         continue;
       }
-      const y = Math.max(0, Math.min(h, yOf(m)));
+      const y = Math.max(this.top, Math.min(h, yOf(m)));
       if (!open) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
       open = true;
@@ -518,7 +722,7 @@ export class SweepView {
         const i = Math.floor((f - this.start) / BIN_HZ);
         const v = arr[i];
         if (Number.isFinite(v)) {
-          const y = Math.max(0, Math.min(h, yOf(v)));
+          const y = Math.max(this.top, Math.min(h, yOf(v)));
           ctx.fillRect(x, y, 1, h - y);
         }
       }
@@ -539,6 +743,15 @@ export class SweepView {
   }
 }
 
+/** The p-th fraction (0..1) of the finite values, or NaN. */
+function percentile(arr, p) {
+  const vals = [];
+  for (let i = 0; i < arr.length; i += 2) if (Number.isFinite(arr[i])) vals.push(arr[i]);
+  if (vals.length < 20) return NaN;
+  vals.sort((a, b) => a - b);
+  return vals[Math.floor(vals.length * p)];
+}
+
 function niceTicks(a, b, target) {
   const raw = (b - a) / target;
   const p = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -550,9 +763,4 @@ function niceTicks(a, b, target) {
 }
 
 /** A sensible demodulation mode for a frequency. */
-export function guessMode(hz) {
-  if (hz >= 26.5e6 && hz <= 27.5e6) return 'AM';
-  if (hz >= 87.5e6 && hz <= 108e6) return 'WBFM';
-  if (hz >= 108e6 && hz <= 137e6) return 'AM';
-  return 'NBFM';
-}
+export const guessMode = modeFor;

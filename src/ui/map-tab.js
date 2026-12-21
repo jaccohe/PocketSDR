@@ -396,6 +396,15 @@ export function bindMapTab(app) {
     btn.classList.toggle('active', running);
   }
 
+  // From the band sweep: show this kind and start receiving it.
+  app.openMap = async (what) => {
+    if (kind !== what) setKind(what);
+    app.showTab('map');
+    if (!isRunning()) await app.startJob(jobId());
+    updateButton();
+    render();
+  };
+
   // From the ACARS list: show this aircraft on the map.
   app.showAircraft = (callsign) => {
     const a = [...app.adsb.aircraft.values()].find((x) => x.callsign === callsign);
@@ -450,6 +459,10 @@ export function bindMapTab(app) {
     updateButton();
     if (visible) render();
   });
+  // Show this kind when listening starts elsewhere (the band sweep: airband, marifoon).
+  app.showMapKind = (k) => {
+    if (kind !== k) setKind(k);
+  };
   app.adsb.onUpdate = () => visible && kind === 'planes' && render();
   app.onAcarsMessage = () => visible && kind === 'planes' && render();
   app.ais.onUpdate = () => visible && kind === 'ships' && render();

@@ -20,7 +20,8 @@
     "test:pocsag": "node scripts/pocsag-test.mjs",
     "test:tpms": "node scripts/tpms-test.mjs",
     "test:sonde": "node scripts/sonde-test.mjs",
-    "test:acars": "node scripts/acars-test.mjs"
+    "test:acars": "node scripts/acars-test.mjs",
+    "test:sweep": "node scripts/sweep-test.mjs"
   },
   "dependencies": {
     "@jtarrio/signals": "^0.10.2",

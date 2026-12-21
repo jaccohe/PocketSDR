@@ -214,9 +214,22 @@
       <div id="sweepLabels" class="scale"></div>
       <div class="progress"><div id="sweepProgress"></div></div>
     </section>
+    <section id="sweepInfo" class="sweep-info" hidden>
+      <div class="sweep-info-text">
+        <strong id="sweepInfoName"></strong> <em id="sweepInfoNew" class="new-tag" hidden>nieuw</em>
+        <p id="sweepInfoText"></p>
+        <p id="sweepInfoMeta" class="hint"></p>
+      </div>
+      <button id="sweepAction" class="secondary" hidden></button>
+    </section>
     <section class="transport">
       <button id="sweepStart" class="primary">▶ Start sweep</button>
       <button id="listenHere" class="secondary" disabled>🎧 Luister hier</button>
+    </section>
+    <section class="sweep-top">
+      <h3>Sterkste signalen</h3>
+      <ol id="sweepTop" class="sweep-top-list"></ol>
+      <p id="sweepNewNote" class="hint"></p>
     </section>
     <section class="controls">
       <label>Bereik
@@ -230,7 +243,7 @@
       <label class="check"><input id="sweepPeak" type="checkbox"> Piek vasthouden (oranje lijn)</label>
     </section>
     <footer>
-      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,8 MHz over het bereik en plakt de stukken aan elkaar. Hij meet alleen wat in beeld is: zoom in en hij ververst dat stuk veel vaker. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek en kies <em>Luister hier</em>.</p>
+      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,8 MHz over het bereik en plakt de stukken aan elkaar. Hij meet alleen wat in beeld is: zoom in en hij ververst dat stuk veel vaker. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek: de app zegt wat het waarschijnlijk is en geeft een knop die erbij past, of kies <em>Luister hier</em>. Signalen die er bij de vorige sweep nog niet waren krijgen een groen <em>nieuw</em>-label.</p>
       <p class="hint">Zonder dongle (of op een iPhone) loopt de sweep over de demo-zenders.</p>
     </footer>
   </div>
