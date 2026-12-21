@@ -45,6 +45,9 @@ export const KINDS = {
 const WIDE_KM = 250;
 const isWide = (kind) => kind === 'acc' || kind === 'fis';
 
+/** Entries that are an area, not an airfield you can be at. */
+export const isArea = (a) => a.id === 'NL' || a.id.startsWith('ENR');
+
 export const GUARD = { hz: 121_500_000, ch: '121,500', name: 'Noodfrequentie', kind: 'misc', place: 'Overal', km: 0, bearing: null, field: null };
 
 const rad = Math.PI / 180;
@@ -88,10 +91,12 @@ export function nearby(airports, pos, radiusKm) {
   for (const a of airports) {
     const km = distanceKm(pos, a);
     if (km > Math.max(radiusKm, WIDE_KM)) continue;
+    const area = isArea(a);
     const first = a.name.split(/[ /-]/)[0].toLowerCase();
     for (const f of a.freqs) {
       if (km > (isWide(f.kind) ? Math.max(radiusKm, WIDE_KM) : radiusKm)) continue;
-      const own = f.name.toLowerCase().includes(first);
+      // Area control has its own list; an airfield's note about it ("Con") is only a hint.
+      const own = area || f.name.toLowerCase().includes(first);
       const old = best.get(f.hz);
       if (old && (old.own && !own || old.own === own && old.km <= km)) continue;
       best.set(f.hz, { ...f, own, field: a.id, place: a.name, km, bearing: direction(pos, a) });
@@ -99,4 +104,72 @@ export function nearby(airports, pos, radiusKm) {
   }
   if (!best.has(GUARD.hz)) best.set(GUARD.hz, { ...GUARD });
   return [...best.values()].sort((x, y) => x.km - y.km || x.hz - y.hz);
+}
+
+// How far away a transmission can come from: an aircraft up high is heard to
+// some 400 km, one around a small airfield or a transmitter on the ground is not.
+const REACH_KM = { acc: 450, fis: 300, app: 300, twr: 200, info: 150, misc: 150, gnd: 40, atis: 100 };
+/** A copy of a transmitter this close turns up elsewhere in the band. */
+const COPY_KM = 25;
+
+/**
+ * Who an unlisted frequency could be: looks it up in the whole European list,
+ * [{ name, kind, km, bearing }] with the most likely first. `steady` is a
+ * station that never stops talking, so only an ATIS fits.
+ */
+export function matches(airports, hz, pos, steady = false) {
+  if (!pos) return [];
+  const out = [];
+  for (const a of airports) {
+    const km = distanceKm(pos, a);
+    if (km > REACH_KM.acc) continue;
+    for (const f of a.freqs) {
+      if (Math.abs(f.hz - hz) > 2000 || (f.kind === 'atis') !== steady || km > REACH_KM[f.kind]) continue;
+      out.push({ name: f.name, kind: f.kind, km, bearing: direction(pos, a), score: km / REACH_KM[f.kind] });
+    }
+  }
+  out.sort((x, y) => x.score - y.score);
+  return out.filter((m, i) => out.findIndex((x) => x.name === m.name) === i);
+}
+
+/**
+ * A name for a discovered frequency: { name, note }. Without a match, an ATIS
+ * near a strong ATIS is most likely a copy of that one: a transmitter close by
+ * overloads the dongle and then shows up on frequencies where nobody transmits.
+ */
+export function guessName(airports, hz, pos, steady = false) {
+  const m = matches(airports, hz, pos, steady)[0];
+  if (m) return { name: m.name, note: `geschat, ${Math.round(m.km)} km ${m.bearing}` };
+  if (!steady) return { name: 'Onbekend gesprek', note: '' };
+  let near = null;
+  for (const a of pos ? airports : []) {
+    const km = distanceKm(pos, a);
+    const f = a.freqs.find((x) => x.kind === 'atis');
+    if (f && km <= COPY_KM && (!near || km < near.km)) near = { km, name: f.name };
+  }
+  return near ? { name: `${near.name}?`, note: 'lijkt een kopie' } : { name: 'ATIS', note: 'plaats onbekend' };
+}
+
+/**
+ * Tells a station that always transmits (ATIS) from one with conversations, by
+ * looking at it now and then. add() returns true or false once it is clear, else null.
+ */
+export class SteadyWatch {
+  constructor() {
+    this.looks = new Map(); // hz -> { t, seen: [0 or 1] }
+  }
+
+  add(hz, busy, now) {
+    const w = this.looks.get(hz) ?? { t: -Infinity, seen: [] };
+    // Looks close together say the same thing.
+    if (now - w.t < 5000) return null;
+    w.t = now;
+    w.seen.push(busy ? 1 : 0);
+    if (w.seen.length > 12) w.seen.shift();
+    this.looks.set(hz, w);
+    if (w.seen.length < 10) return null;
+    const part = w.seen.reduce((a, b) => a + b, 0) / w.seen.length;
+    // An ATIS may pause a moment between two rounds of its message.
+    return part >= 0.8 ? true : part <= 0.5 ? false : null;
+  }
 }

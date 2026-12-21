@@ -1,11 +1,12 @@
 // Builds src/data/airfreqs.json: the airband frequencies of European airfields.
 // Source: OurAirports (https://ourairports.com/data/, public domain), with the
-// Dutch list from src/ui/air.js (AIP) on top.
+// Dutch list from src/ui/air.js (AIP) on top, and area control from src/data/enroute.js.
 //
 // Run: node scripts/build-airfreqs.mjs airports.csv airport-frequencies.csv
 // Both files: https://github.com/davidmegginson/ourairports-data
 import { readFileSync, writeFileSync } from 'node:fs';
 import { AIRFIELDS } from '../src/ui/air.js';
+import { ENROUTE } from '../src/data/enroute.js';
 import { channelHz } from '../src/airband.js';
 
 function parseCsv(text) {
@@ -142,6 +143,11 @@ for (const r of parseCsv(readFileSync(freqsFile, 'utf8'))) {
   const l = label(r.description, kind, place);
   list.push(l ? [khz, kind, l] : [khz, kind]);
 }
+
+ENROUTE.forEach(([name, lat, lon, channels], i) => {
+  const id = `ENR${i + 1}`;
+  out.set(id, [id, name, lat, lon, channels.map((c) => [Math.round(Number(c) * 1000), 'acc', name])]);
+});
 
 const airports = [...out.values()].filter((a) => a[4].length).sort((x, y) => (x[0] < y[0] ? -1 : 1));
 for (const a of airports) a[4].sort((x, y) => x[0] - y[0]);

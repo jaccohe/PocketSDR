@@ -2,7 +2,7 @@
 // you, what the scan is doing, and what it heard. The scanning itself is in
 // src/airscan.js, the frequencies come from src/data/airfreqs.json.
 
-import { AIR_START, AIR_STOP, KINDS, channelText, distanceKm, direction, nearby, readAirports } from '../airband.js';
+import { AIR_START, AIR_STOP, KINDS, SteadyWatch, channelText, distanceKm, direction, guessName, isArea, matches, nearby, readAirports } from '../airband.js';
 
 const $ = (id) => document.getElementById(id);
 const DEMO_HOME = { lat: 52.0907, lon: 5.1214, name: 'Utrecht (demo)' };
@@ -42,7 +42,7 @@ const HTML = `
     <label class="fs-range">Wachttijd na praten <output id="fsHangOut"></output><input id="fsHang" type="range" min="1" max="10" step="0.5"></label>
     <p class="hint">De dongle ziet 2 MHz tegelijk. Frequenties die dicht bij elkaar liggen luistert hij in één keer af, daarna springt hij naar het volgende groepje. Hij blijft alleen staan bij spraak. Een kort gesprek op een ander groepje kan hij missen.</p>
     <p class="hint">Een toren hoor je op de grond meestal tot 10 à 30 km, vliegtuigen in de lucht veel verder. Een antenne met staafjes van ongeveer 55 cm, rechtop, werkt het best.</p>
-    <p class="hint">Frequenties: <a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a> (publiek domein) en de Nederlandse AIP. <span id="fsDate"></span> Ze veranderen soms. Niet gebruiken om te vliegen.</p>
+    <p class="hint">Frequenties: <a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a> (publiek domein) en de Nederlandse en Belgische AIP, met radarfrequenties uit lijsten van luisteraars. Een naam met <em>geschat</em> erbij is opgezocht op frequentie en kan fout zijn. <span id="fsDate"></span> Ze veranderen soms. Niet gebruiken om te vliegen.</p>
   </details>
   <dialog id="fsDialog" class="sheet">
     <div class="sheet-head">
@@ -54,6 +54,22 @@ const HTML = `
     <input id="fsSearch" type="search" class="fs-search" placeholder="Of zoek een vliegveld in Europa" aria-label="Zoek een vliegveld">
     <ul id="fsResults" class="fs-results"></ul>
     <label class="fs-range">Straal <output id="fsRadiusOut"></output><input id="fsRadius" type="range" min="25" max="250" step="25"></label>
+  </dialog>
+  <dialog id="fsNameDialog" class="sheet">
+    <div class="sheet-head">
+      <h2 id="fsNameFreq"></h2>
+      <button id="fsNameClose" class="secondary" aria-label="Sluiten">✕</button>
+    </div>
+    <form id="fsNameForm">
+      <input id="fsNameInput" class="fs-search" maxlength="40" aria-label="Naam" autocomplete="off">
+      <p id="fsNameHint" class="hint"></p>
+      <ul id="fsNameMatches" class="fs-results"></ul>
+      <label class="check"><input id="fsSteady" type="checkbox"> Praat altijd door (ATIS): niet meescannen</label>
+      <div class="row-buttons">
+        <button id="fsForget" type="button" class="secondary">🗑 Vergeten</button>
+        <button class="primary">Bewaar</button>
+      </div>
+    </form>
   </dialog>`;
 
 const el = (tag, cls, text) => {
@@ -99,6 +115,7 @@ export function bindAirScan(app) {
   let builtFor = null;
   let visible = false;
   let kind = s.scanKind === 'air' ? 'air' : 'radios';
+  const watcher = new SteadyWatch();
   const log = []; // conversations, newest first
   const rows = new Map(); // hz -> { row, time, bar }
 
@@ -160,7 +177,18 @@ export function bindAirScan(app) {
     const have = new Set(list.map((f) => f.hz));
     for (const u of unknowns()) {
       if (have.has(u.hz) || (pos && u.lat !== undefined && distanceKm(pos, u) > UNKNOWN_KM)) continue;
-      list.push({ hz: u.hz, ch: channelText(u.hz), kind: 'unknown', name: u.name || 'Onbekend', place: 'Zelf ontdekt', km: Infinity, mine: u });
+      // Looked up from where it was heard, not from where you are now.
+      const guess = u.name ? null : guessName(airports, u.hz, u.lat !== undefined ? u : pos, u.steady);
+      list.push({
+        hz: u.hz,
+        ch: channelText(u.hz),
+        kind: u.steady ? 'atis' : 'unknown',
+        name: u.name || guess.name,
+        note: guess?.note ?? '',
+        place: 'Zelf ontdekt',
+        km: Infinity,
+        mine: u,
+      });
       have.add(u.hz);
     }
     for (const f of p.favs) {
@@ -217,13 +245,48 @@ export function bindAirScan(app) {
     build();
   }
 
-  function rename(f) {
-    const name = prompt(`Naam voor ${f.ch} MHz?`, f.mine.name ?? '');
-    if (name === null) return;
-    f.mine.name = name.trim();
-    for (const x of p.favs) if (x.hz === f.hz) x.name = f.mine.name || 'Onbekend';
+  let editing = null;
+  /** Name a discovered frequency yourself, or pick one of the matches from the list. */
+  function openName(f) {
+    editing = f;
+    const u = f.mine;
+    $('fsNameFreq').textContent = `${f.ch} MHz`;
+    $('fsNameInput').value = u.name ?? '';
+    $('fsNameInput').placeholder = f.name;
+    const found = matches(airports, f.hz, u.lat !== undefined ? u : position(), u.steady).slice(0, 4);
+    $('fsNameHint').textContent = found.length
+      ? 'Deze staan in de lijst op dezelfde frequentie. Tik om de naam over te nemen.'
+      : 'Geen station in de lijst dat je hier kunt horen op deze frequentie.';
+    $('fsNameMatches').replaceChildren(
+      ...found.map((m) => {
+        const li = el('li');
+        const b = el('button', '', m.name);
+        b.append(el('small', '', `${KINDS[m.kind].label} · ${km(m.km)} ${m.bearing}`));
+        b.addEventListener('click', () => saveName(m.name));
+        li.append(b);
+        return li;
+      }),
+    );
+    $('fsSteady').checked = !!u.steady;
+    $('fsNameDialog').showModal();
+  }
+  function saveName(name) {
+    const u = editing.mine;
+    u.name = name.trim();
+    if ($('fsSteady').checked !== !!u.steady) {
+      setSteady(u, $('fsSteady').checked);
+      u.fixed = true; // you know better than the measurement
+    }
     app.save();
     build();
+    for (const x of p.favs) if (x.hz === u.hz) x.name = list.find((f) => f.hz === u.hz)?.name ?? x.name;
+    app.save();
+    $('fsNameDialog').close();
+  }
+  function setSteady(u, steady) {
+    u.steady = steady;
+    // From now on its kind decides: ATIS is skipped, conversations are scanned.
+    delete p.on[u.hz];
   }
 
   function forget(f) {
@@ -259,18 +322,36 @@ export function bindAirScan(app) {
   };
   scanner.onLeave = (c, why) => {
     // Talks without ever pausing: that is ATIS or weather, not a conversation.
-    if (why === 'long' && c.kind === 'unknown' && p.on[c.hz] === undefined) {
-      const u = unknowns().find((x) => x.hz === c.hz);
-      if (u && !u.name) u.name = 'Onbekend, praat steeds door';
-      p.on[c.hz] = false;
+    const u = why === 'long' && unknowns().find((x) => x.hz === c.hz);
+    if (u && !u.steady && !u.fixed) {
+      setSteady(u, true);
       app.save();
       build();
     }
   };
   flight.onChange = () => render();
+  /** Keeps an eye on the discovered frequencies in view, also those that are off. */
+  function watchSteady() {
+    if (scanner.measured < 3) return;
+    let change = false;
+    for (const u of unknowns()) {
+      if (u.fixed || Math.abs(u.hz - scanner.center) > 1e6) continue;
+      const i = scanner.plan.channels.findIndex((c) => c.hz === u.hz);
+      if (i < 0) continue;
+      const steady = watcher.add(u.hz, scanner.levels[i] > p.threshold, performance.now());
+      if (steady === null || steady === !!u.steady) continue;
+      setSteady(u, steady);
+      change = true;
+    }
+    if (change) {
+      app.save();
+      build();
+    }
+  }
   let lastDraw = 0;
   scanner.onLevels = () => {
     remember();
+    watchSteady();
     if (entry && scanner.talking && scanner.channel?.hz === entry.hz) entry.last = Date.now();
     if (entry && scanner.channel?.hz !== entry.hz) {
       heard()[entry.hz] = entry.last;
@@ -378,7 +459,7 @@ export function bindAirScan(app) {
       meta = 'Even kijken welke vliegtuigen er zijn';
     } else if (sure) {
       name = c.name ?? 'Nieuwe frequentie';
-      meta = [`${c.ch ?? channelText(c.hz)} MHz`, KINDS[c.kind].label, Number.isFinite(c.km) && c.km > 0 ? `${km(c.km)} ${c.bearing}` : ''].filter(Boolean).join(' · ');
+      meta = [`${c.ch ?? channelText(c.hz)} MHz`, KINDS[c.kind].label, c.note, Number.isFinite(c.km) && c.km > 0 ? `${km(c.km)} ${c.bearing}` : ''].filter(Boolean).join(' · ');
     } else if (on) {
       name = 'Luistert rond…';
       meta = scanner.block?.discovery ? 'Zoekt naar onbekende frequenties' : `${n} frequenties in ${scanner.blocks.length} ${scanner.blocks.length === 1 ? 'groep' : 'groepen'}`;
@@ -436,7 +517,7 @@ export function bindAirScan(app) {
     text.append(el('strong', '', f.name));
     const sub = el('small');
     const time = el('span', 'fs-time');
-    sub.append(`${f.ch} MHz`, time);
+    sub.append(`${f.ch} MHz`, f.note ? ` · ${f.note}` : '', time);
     text.append(sub);
     main.append(text);
     const bar = el('i', 'fs-level');
@@ -447,11 +528,8 @@ export function bindAirScan(app) {
     if (f.mine) {
       const nameBtn = el('button', 'fs-ico', '✏️');
       nameBtn.setAttribute('aria-label', `Naam geven aan ${f.ch}`);
-      nameBtn.addEventListener('click', () => rename(f));
-      const del = el('button', 'fs-ico', '✕');
-      del.setAttribute('aria-label', `${f.ch} vergeten`);
-      del.addEventListener('click', () => forget(f));
-      row.append(nameBtn, del);
+      nameBtn.addEventListener('click', () => openName(f));
+      row.append(nameBtn);
     }
     const st = el('button', `fs-ico fs-star${f.fav ? ' on' : ''}`, f.fav ? '★' : '☆');
     st.setAttribute('aria-label', `${f.name} favoriet`);
@@ -478,11 +556,11 @@ export function bindAirScan(app) {
       groups.get(key).items.push(f);
     };
     for (const f of list) if (f.fav) put('fav', '⭐ Favorieten', '', f, true);
-    for (const f of list) if (!f.fav && f.kind === 'unknown') put('unknown', '❓ Zelf ontdekt', '', f, true);
+    for (const f of list) if (!f.fav && f.mine) put('unknown', '❓ Zelf ontdekt', '', f, true);
     let n = 0;
     const wide = [];
     for (const f of list) {
-      if (f.fav || f.kind === 'unknown') continue;
+      if (f.fav || f.mine) continue;
       if (f.kind === 'acc' || f.kind === 'fis' || !f.field) wide.push(f);
       else {
         if (!groups.has(f.field)) n++;
@@ -558,6 +636,16 @@ export function bindAirScan(app) {
     render();
   }
 
+  $('fsNameClose').addEventListener('click', () => $('fsNameDialog').close());
+  $('fsNameForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveName($('fsNameInput').value);
+  });
+  $('fsForget').addEventListener('click', () => {
+    forget(editing);
+    $('fsNameDialog').close();
+  });
+
   $('fsStart').addEventListener('click', () => (flight.active ? flight.stop() : start()));
   $('fsSkip').addEventListener('click', () => scanner.skip());
   $('fsPin').addEventListener('click', () => {
@@ -602,7 +690,7 @@ export function bindAirScan(app) {
   }
   function search() {
     const q = $('fsSearch').value.trim().toLowerCase();
-    const hits = q.length < 2 ? [] : airports.filter((a) => a.id !== 'NL' && (a.name.toLowerCase().includes(q) || a.id.toLowerCase().startsWith(q)));
+    const hits = q.length < 2 ? [] : airports.filter((a) => !isArea(a) && (a.name.toLowerCase().includes(q) || a.id.toLowerCase().startsWith(q)));
     hits.sort((a, b) => b.freqs.length - a.freqs.length);
     $('fsResults').replaceChildren(
       ...hits.slice(0, 8).map((a) => {

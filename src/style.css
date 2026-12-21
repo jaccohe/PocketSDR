@@ -632,3 +632,6 @@ footer { padding: 1rem; }
 .fs-results button { width: 100%; text-align: left; padding: .55rem .8rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--panel); }
 .fs-results small { display: block; color: var(--muted); font-size: .75rem; }
 @media (prefers-reduced-motion: reduce) { .fs-hero.scanning .fs-state::before { animation: none; } }
+
+#fsNameDialog .check { display: block; margin: .8rem 0; font-size: .9rem; }
+#fsNameDialog .primary { flex: 1; }
