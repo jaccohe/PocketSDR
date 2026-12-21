@@ -4,9 +4,14 @@
 import { SERVICE_NAMES } from '../flex.js';
 import { pocsagCenter, pocsagFits, POCSAG_FREQS } from '../pocsag.js';
 import { bindLogic } from './logic.js';
-import { OTHER, meterMain } from '../srd.js';
+import { OTHER, HOME_COLS, meterMain } from '../srd.js';
 import { fToC, cToF } from '../ism.js';
 
+const HOME_LABELS = {
+  temperature: ['Temperatuur', ' °C'], boiler: ['Ketelwater', ' °C'], setpoint: ['Ingesteld', ' °C'], boilerSet: ['Ketel gevraagd', ' °C'],
+  humidity: ['Vocht', '%'], demand: ['Warmtevraag', '%'], modulation: ['Brander', '%'], fan: ['Ventilator', '%'], co2: ['CO₂', ' ppm'],
+  pressure: ['Waterdruk', ' bar'], returnTemp: ['Retourwater', ' °C'], outside: ['Buiten', ' °C'],
+};
 const KINDS = {
   p2000: { job: 'p2000', start: '▶ Start P2000', seg: 'segP2000', panel: 'p2000Panel' },
   pocsag: { job: 'pocsag', start: '▶ Start POCSAG', seg: 'segPocsag', panel: 'pocsagPanel' },
@@ -276,7 +281,26 @@ export function bindAlertsTab(app) {
     return `${kind} ${d.id}`;
   }
 
-  const homeName = (d) => s.ismNames[d.key] || `${d.model}${d.beacon ? ' (waarschijnlijk de hub)' : ''}`;
+  const homeName = (d) => s.ismNames[d.key] || `${d.label ? `${d.label} · ` : ''}${d.model}${d.beacon ? ' (waarschijnlijk de hub)' : ''}`;
+
+  /** The value on a smart home device's row: { text, locked }. */
+  function homeValue(d) {
+    if (d.temperature !== undefined) return { text: `${num(d.temperature, 1, 1)} °C` };
+    if (d.setpoint !== undefined) return { text: `stand ${num(d.setpoint, 1, 1)} °C` };
+    const v = HOME_COLS.flat().find((k) => d[k] !== undefined);
+    if (v) return { text: `${num(d[v])}${HOME_LABELS[v][1]}` };
+    if (d.window !== undefined) return { text: d.window ? 'raam open' : 'raam dicht' };
+    return { text: d.encrypted ? '🔒 versleuteld' : 'gehoord', locked: true };
+  }
+  /** Everything else a smart home device told us. */
+  function homeDetails(d) {
+    const main = HOME_COLS.flat().find((k) => d[k] !== undefined);
+    return [
+      ...Object.entries(HOME_LABELS).filter(([k]) => k !== main && d[k] !== undefined).map(([k, [label, unit]]) => `${label.toLowerCase()} ${num(d[k])}${unit}`),
+      d.window !== undefined && main && (d.window ? 'raam open' : 'raam dicht'),
+      d.battery === false && 'batterij bijna leeg',
+    ].filter(Boolean);
+  }
 
   const num = (v, digits = 1, min = 0) => v.toLocaleString('nl-NL', { minimumFractionDigits: min, maximumFractionDigits: digits });
   /** The big number on a sensor's card. */
@@ -435,10 +459,11 @@ export function bindAlertsTab(app) {
       const name = document.createElement('span');
       name.textContent = homeName(d);
       const val = document.createElement('span');
-      val.className = 'locked';
-      val.textContent = '🔒 versleuteld';
+      const v = homeValue(d);
+      val.className = v.locked ? 'locked' : 'bar';
+      val.textContent = v.text;
       const meta = document.createElement('small');
-      meta.textContent = `${d.id} · ${ago(d.seen)} · ${d.count}×`;
+      meta.textContent = [...homeDetails(d), d.id, ago(d.seen), `${d.count}×`].join(' · ');
       li.append(name, val, meta);
       hl.append(li);
     }
@@ -531,7 +556,7 @@ export function bindAlertsTab(app) {
         li.addEventListener('click', () => openSensor(f.d.key));
       } else if (f.d.kind === 'home') {
         what.textContent = `🏠 ${homeName(f.d)}`;
-        val.textContent = '🔒';
+        val.textContent = homeValue(f.d).locked ? (f.d.encrypted ? '🔒' : '') : homeValue(f.d).text;
         li.addEventListener('click', () => openSensor(f.d.key));
       } else {
         what.textContent = `🔘 ${f.d.model} ${f.d.code ?? ''}`;
@@ -692,6 +717,15 @@ export function bindAlertsTab(app) {
       const m = meterMain(d);
       return m ? [{ id: 'main', label: 'Stand', col: 1, unit: ` ${m.unit}`, step: m.unit === 'm³' ? 0.01 : 1, minSpan: m.unit === 'm³' ? 0.04 : 4, decimals: Math.min(2, m.digits), total: true, wide: true }] : [];
     }
+    if (d.kind === 'home') {
+      return HOME_COLS.flatMap((ks, i) => {
+        const k = ks.find((x) => d[x] !== undefined);
+        if (!k) return [];
+        const [label, unit] = HOME_LABELS[k];
+        const [step, minSpan, decimals] = { co2: [10, 100, 0], pressure: [0.1, 0.4, 1], humidity: [1, 10, 0], demand: [1, 10, 0], modulation: [1, 10, 0], fan: [1, 10, 0] }[k] ?? [1, 4, 1];
+        return [{ id: k, label, col: i + 1, unit, step, minSpan, decimals }];
+      });
+    }
     const other = {
       moisture: ['Bodemvocht', '%', 1, 10, 0], power: ['Vermogen', ' W', 1, 10, 0], co2: ['CO₂', ' ppm', 10, 100, 0],
       pm25: ['Fijnstof', ' µg/m³', 1, 4, 1], pressure: ['Luchtdruk', ' hPa', 1, 4, 1],
@@ -730,7 +764,11 @@ export function bindAlertsTab(app) {
     const vs = pts.map((p) => p[1]);
     const f = (v) => `${num(v, m.decimals)}${m.unit}`;
     let st = 'Nog geen metingen in deze periode.';
-    if (d.kind === 'home') st = 'Deze berichten zijn versleuteld. Je ziet dat het apparaat er is en wanneer het zendt, niet wat het meet. Vergelijk het adres met het MAC-adres in de Tapo-app om te zien of het van jou is.';
+    if (!m && d.kind === 'home' && d.system === 'ramses') {
+      st = d.encrypted
+        ? 'De nieuwste Honeywell-regelaars versleutelen hun metingen. Je ziet dat het apparaat er is en wanneer het zendt.'
+        : 'Dit apparaat is gehoord, maar er kwam nog geen meting binnen.';
+    } else if (!m && d.kind === 'home') st = 'Deze berichten zijn versleuteld. Je ziet dat het apparaat er is en wanneer het zendt, niet wat het meet. Vergelijk het adres met het MAC-adres in de Tapo-app om te zien of het van jou is.';
     else if (!m) st = d.encrypted ? 'Deze meter versleutelt zijn stand. Alleen de eigenaar en de netbeheerder kunnen hem lezen.' : 'Deze meter zendt geen stand die de app kan lezen.';
     else if (pts.length && m.total) st = `Nu ${f(vs[vs.length - 1])} · in deze periode ${f(Math.max(0, vs[vs.length - 1] - vs[0]))} erbij`;
     else if (pts.length) st = `Laatste ${f(vs[vs.length - 1])} · laagste ${f(Math.min(...vs))} · hoogste ${f(Math.max(...vs))}`;
@@ -744,6 +782,7 @@ export function bindAlertsTab(app) {
     $('ismDlgMeta').textContent = [
       d.kind === 'meter' ? `${d.maker} · meternummer ${d.id}` : `${d.model} · ${d.kind === 'home' ? 'adres' : 'id'} ${d.id}${d.channel !== undefined ? ` · kanaal ${d.channel}` : ''}`,
       ...more,
+      ...(d.kind === 'home' ? homeDetails(d) : []),
       `${d.count}× gehoord, eerst ${new Date(d.first).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`,
     ].join(' · ');
     $('ismChart').hidden = !m;
