@@ -34,6 +34,7 @@ import { bindMapTab } from './ui/map-tab.js';
 import { bindAlertsTab } from './ui/alerts-tab.js';
 import { bindDab } from './ui/dab.js';
 import { bindAir } from './ui/air.js';
+import { bindStrength } from './ui/strength.js';
 import { bindMarine } from './ui/marine.js';
 import { bindSpace } from './ui/space.js';
 import { bindWeather } from './ui/weather.js';
@@ -262,7 +263,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(scanner, marineScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, dab, lrpt, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(app.strength.meter, scanner, marineScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, dab, lrpt, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -271,11 +272,18 @@ async function buildRadio(useDemo) {
   await radio.setSampleRate(SAMPLE_RATE);
   await rxTune(settings.frequency);
   await radio.setFrequencyCorrection(settings.ppm);
-  await radio.setGain(settings.autoGain ? null : settings.gain);
+  await applyGain();
   await radio.enableBiasTee(settings.biasTee);
   demodulator.setVolume(settings.volume / 100);
   applyMode(settings.mode);
   $('demoBadge').hidden = !useDemo;
+}
+
+/** The gain for listening. Measuring signal strength needs a fixed one. */
+async function applyGain() {
+  const gain = !settings.autoGain ? settings.gain : app.strength.active ? app.strength.gain : null;
+  await radio?.setGain(gain);
+  app.strength.meter.setGain(gain);
 }
 
 function onRadioEvent(e) {
@@ -406,7 +414,9 @@ function updateNow() {
 function updateBusyNotes(a = activity()) {
   for (const [id, tabs] of [['mapBusy', 'map'], ['spaceBusy', 'space'], ['alertBusy', 'alerts']]) {
     const el = $(id);
-    const busy = a && a.tab !== tabs;
+    // Measuring signal strength keeps listening to the station.
+    const same = tabs === 'map' && settings.mapKind === 'strength' && a?.tab === 'rx' && !finding;
+    const busy = a && a.tab !== tabs && !same;
     el.hidden = !busy;
     if (busy) el.textContent = `De dongle luistert nu naar ${a.text}. Starten schakelt daarvan over.`;
   }
@@ -451,7 +461,8 @@ async function startJob(id, center) {
   demodulator.setVolume(0);
   j.rx.start();
   await setRateAndFrequency(j.rate, j.center);
-  if (j.buffersPerSecond) await radio.setOptions({ buffersPerSecond: j.buffersPerSecond });
+  // The simulated dongle can't fill transfers that large: it stops sending samples.
+  if (j.buffersPerSecond && !demo) await radio.setOptions({ buffersPerSecond: j.buffersPerSecond });
   setStatus(demo ? 'Demo: gesimuleerde signalen' : 'Ontvangen');
   onJobChange();
   return true;
@@ -950,6 +961,59 @@ const app = {
   recorder,
 };
 
+// ---------- Signal strength (map tab) ----------
+
+/** The station being received and the part of the band it takes up, or null. */
+function strengthStation() {
+  if (!radio?.isPlaying() || sweeping || scanning || finding || air.current || marine.active) return null;
+  if (job === 'dab') return dab.sid === null ? null /* searching for ensembles */ : { hz: JOBS.dab.center, lo: -768_000, hi: 768_000, mode: 'DAB+', name: 'DAB+' };
+  if (job) return null;
+  const mode = settings.mode;
+  const st = { hz: settings.frequency, mode, name: mode === 'WBFM' ? rdsName() : '' };
+  if (mode === 'WBFM') return { ...st, lo: -75_000, hi: 75_000 };
+  const bw = bandwidthFor(mode);
+  if (mode === 'USB') return { ...st, lo: 0, hi: bw };
+  if (mode === 'LSB') return { ...st, lo: -bw, hi: 0 };
+  return { ...st, lo: -bw / 2, hi: bw / 2 };
+}
+
+/** Makes the dongle listen to a station (a DAB+ ensemble may keep playing). */
+async function prepareStrength() {
+  if (finding) {
+    setStatus('Er wordt nog naar zenders gezocht. Wacht daar even op.', true);
+    return false;
+  }
+  if (strengthStation()) return true;
+  endAir();
+  endMarine();
+  if (sweeping) await stopSweepAndWait();
+  if (scanning) await stopScan();
+  if (job && job !== 'dab') await stopJob(true);
+  let ok = false;
+  try {
+    ok = await ensureRadioForSweep();
+    if (ok && !job) await rxTune(settings.frequency, SAMPLE_RATE);
+  } catch (err) {
+    ok = false;
+    setStatus(describeError(err), true);
+  }
+  if (!ok) {
+    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Radio.`, true);
+    return false;
+  }
+  demodulator.setVolume(settings.volume / 100);
+  setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
+  return true;
+}
+
+app.updateNow = updateNow;
+app.strength = bindStrength(app, {
+  prepare: prepareStrength,
+  station: strengthStation,
+  playing: () => !!radio?.isPlaying(),
+  applyGain,
+});
+
 // ---------- Recording ----------
 
 /** Audio from the demodulator, before the volume control. */
@@ -1360,7 +1424,7 @@ async function startSweep(range) {
     if (radio.isPlaying()) {
       await radio.setOptions({});
       await radio.setSampleRate(SAMPLE_RATE);
-      await radio.setGain(settings.autoGain ? null : settings.gain);
+      await applyGain();
       await rxTune(settings.frequency);
       demodulator.setVolume(settings.volume / 100);
       setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
@@ -2195,7 +2259,7 @@ async function findStations() {
     await radio.setOptions({ buffersPerSecond: 100 });
     const stations = pickStations(await measureFmBand());
     await radio.setOptions({});
-    await radio.setGain(settings.autoGain ? null : settings.gain);
+    await applyGain();
     await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
     // Step 1 done: every frequency with a signal is in the list right away.
     // Names from earlier searches or listening show straight away; a fresh read replaces them.
@@ -2226,7 +2290,7 @@ async function findStations() {
     finding = false;
     if (radio.isPlaying()) {
       await radio.setOptions({});
-      await radio.setGain(settings.autoGain ? null : settings.gain);
+      await applyGain();
       await rxTune(settings.frequency, SAMPLE_RATE);
       rds.reset();
       rds.tunedTo = settings.frequency;
@@ -2457,7 +2521,7 @@ function bindUi() {
     settings.gain = Number($('gain').value);
     $('gain').disabled = settings.autoGain;
     $('gainOut').textContent = settings.autoGain ? 'auto' : `${settings.gain} dB`;
-    radio?.setGain(settings.autoGain ? null : settings.gain);
+    applyGain();
     saveSettings(settings);
   };
   $('gain').addEventListener('input', updateGain);
