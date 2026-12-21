@@ -368,12 +368,21 @@ export function guessBits(packet, f = fingerprint(packet)) {
   if (!f) return [];
   let coding;
   let bit;
-  if (f.pulses.length >= 2) {
-    const mid = (f.pulses[0] + f.pulses[1]) / 2;
+  // The two widths used most carry the data; a rare one is a preamble or sync.
+  const common = (widths, k) => {
+    const n = widths.map((w) => packet.filter((p) => Math.abs(p[k] - w) <= 0.2 * w).length);
+    const order = widths.map((w, i) => i).sort((a, b) => n[b] - n[a]);
+    const [a, b] = [order[0], order[1]];
+    return b === undefined || n[b] < 0.15 * packet.length ? null : [Math.min(widths[a], widths[b]), Math.max(widths[a], widths[b])];
+  };
+  const pw = f.pulses.length >= 2 && common(f.pulses, 0);
+  const gw = f.gaps.length >= 2 && common(f.gaps, 1);
+  if (pw) {
+    const mid = (pw[0] + pw[1]) / 2;
     coding = 'pulsbreedte';
     bit = (p) => (p[0] > mid ? 1 : 0);
-  } else if (f.gaps.length >= 2) {
-    const mid = (f.gaps[0] + f.gaps[1]) / 2;
+  } else if (gw) {
+    const mid = (gw[0] + gw[1]) / 2;
     coding = 'pauzelengte';
     bit = (p) => (p[1] > mid ? 1 : 0);
   } else return [];
