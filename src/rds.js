@@ -73,6 +73,8 @@ function liveRt() {
     n: 4, // characters per piece (2 for version B groups)
     chars: Array(64).fill(' '),
     state: Array(16).fill(0), // per piece: 0 not received, 1 left over from the previous message, 2 new
+    votes: Array.from({ length: 16 }, () => new Map()), // per piece: score per text received
+    cur: Array(16).fill(null), // per piece: the text shown
     gen: 0, // counts the messages seen in this buffer
     genOf: Array(16).fill(-1), // per piece: the message it was received for
     end: -1, // end-of-message mark in the new message, if received
@@ -513,36 +515,44 @@ export class RdsDecoder {
     const L = this.rtLive[ab];
     const n = versionB ? 2 : 4;
     if (L.n !== n) Object.assign(L, liveRt(), { n });
+    if (!words.every((w) => w !== null && w !== undefined)) return; // half a piece: wait for a whole one
+    const raw = words.flatMap((w) => [w >> 8, w & 0xff]);
+    const val = String.fromCharCode(...raw);
+    // Weak signal: now and then a damaged piece slips through the checkword.
+    // Each piece keeps a score (0-3) per text it came in as: +1 for the text
+    // received, -1 for the others. The highest score is shown, a tie keeps
+    // what is shown. One bad reception can't beat the right text, while a
+    // real change wins on its second reception.
+    const votes = L.votes[seg];
+    for (const [k, v] of votes) if (k !== val) v > 1 ? votes.set(k, v - 1) : votes.delete(k);
+    votes.set(val, Math.min(3, (votes.get(val) ?? 0) + 1));
+    let best = votes.has(L.cur[seg]) ? L.cur[seg] : val;
+    for (const [k, v] of votes) if (v > votes.get(best)) best = k;
     // A flip alone changes nothing: stations alternate the same two messages,
-    // and a message that came in whole stays as it is. Only when a piece
-    // arrives with other text than it held, the message has changed: the rest
-    // of it then counts as left over until it is overwritten too.
-    const val = words.map((w) => (w === null || w === undefined ? null : [w >> 8, w & 0xff]));
-    const changed = val.some((pair, k) => pair && pair.some((ch, j) => {
-      const i = seg * n + k * 2 + j;
-      return L.chars[i] !== (ch === 0x0d ? '\r' : rdsChar(ch));
-    }));
-    // Pieces after the first changed one belong to the same new message: only
-    // a piece that already came in for the current message and now differs
-    // starts yet another one.
+    // and a message that came in whole stays as it is. Only when a piece that
+    // already came in for the current message wins with other text, a new
+    // message starts: the rest then counts as left over until overwritten.
+    // Pieces after that first changed one belong to the same new message.
+    const changed = L.cur[seg] !== null && L.cur[seg] !== best;
     if (changed && L.state[seg] && L.genOf[seg] === L.gen) {
       L.gen++;
       L.state = L.state.map((v) => (v ? 1 : 0));
       L.endOld = L.end >= 0 ? L.end : L.endOld;
       L.end = -1;
     }
-    words.forEach((w, k) => {
-      if (w === null || w === undefined) return;
-      for (const [i, ch] of [[seg * n + k * 2, w >> 8], [seg * n + k * 2 + 1, w & 0xff]]) {
-        L.chars[i] = ch === 0x0d ? '\r' : rdsChar(ch);
-        if (ch === 0x0d) L.end = i;
-        else if (L.end === i) L.end = -1;
-      }
+    // This reception lost the vote: nothing changes on screen (a left-over
+    // piece stays left over until the new text wins).
+    if (best !== val) return;
+    L.cur[seg] = best;
+    [...best].forEach((c, j) => {
+      const i = seg * n + j;
+      const ch = c.charCodeAt(0);
+      L.chars[i] = ch === 0x0d ? '\r' : rdsChar(ch);
+      if (ch === 0x0d) L.end = i;
+      else if (L.end === i) L.end = -1;
     });
-    if (words.every((w) => w !== null && w !== undefined)) {
-      L.state[seg] = 2;
-      L.genOf[seg] = L.gen;
-    } // half a piece stays to-do
+    L.state[seg] = 2;
+    L.genOf[seg] = L.gen;
     L.at = Date.now();
     this.state.rtFlag = ab;
     this.changed = true;
