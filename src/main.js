@@ -668,6 +668,7 @@ const flight = {
   lastHop: 0,
   prevMode: null,
   probing: false,
+  buffers: 0, // transfers a second now, see airScanner.buffers
   onChange: null,
   pickProbe: null, // (idle) => hz to check for being a copy, or null
   onProbe: null, // (hz, verdict) => void, see isCopy()
@@ -722,6 +723,8 @@ function endFlight() {
   if (!flight.active) return;
   flight.active = false;
   airScanner.stop();
+  if (flight.buffers) radio?.setOptions({});
+  flight.buffers = 0;
   applyGain();
   if (demodulator) {
     demodulator.setFrequencyOffset(0);
@@ -799,6 +802,16 @@ async function flightProbe(hz) {
 
 setInterval(async () => {
   if (!flight.active || flight.retuning || flight.hopping || restarting || !radio?.isPlaying()) return;
+  if (flight.buffers !== airScanner.buffers) {
+    flight.buffers = airScanner.buffers;
+    flight.retuning = true;
+    try {
+      await radio.setOptions({ buffersPerSecond: flight.buffers });
+    } finally {
+      flight.retuning = false;
+    }
+    return;
+  }
   // The simulated dongle has no overload to test for.
   const now = demo ? null : flight.pickProbe?.(false) ?? null;
   const block = now === null ? airScanner.next() : null;
@@ -818,7 +831,7 @@ setInterval(async () => {
   } finally {
     flight.retuning = false;
   }
-}, 30);
+}, 10);
 
 // Radiosondes: look through the band in three views until one is heard, then stay.
 const sondeHop = { index: 0, at: 0 };
