@@ -218,8 +218,11 @@ function thermometer(packet) {
       continue;
     }
     if ((b[1] & 0x30) === 0x30 || (b[0] === 0 && b[2] === 0)) continue;
-    if (temperature < -40 || temperature > 70) continue;
     const hum = ((b[3] & 0x0f) << 4) | (b[4] >> 4);
+    // rtl_433 has no temperature limit here. Hot readings (sauna, boiler room,
+    // or a clone that sends °F) are real when the humidity byte makes sense.
+    const humOk = hum > 0 && hum <= 100;
+    if (temperature < -40 || temperature > (humOk ? 100 : 70)) continue;
     out.push({ kind: 'sensor', model: 'Nexus', id, channel, battery, temperature, humidity: hum > 0 && hum <= 100 ? hum : null });
   }
   return out;
