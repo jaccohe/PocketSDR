@@ -516,7 +516,7 @@ export function bindAlertsTab(app) {
       const an = document.createElement('button');
       an.className = 'secondary small copy';
       an.textContent = '🔍 Analyseer';
-      an.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${unkTitle(u)})`, asPackets(u.packets, u.seen), u.messages ?? [], { pulses: u.pulses, gaps: u.gaps }, u.log ?? []));
+      an.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${unkTitle(u)})`, asPackets(u.packets, u.seen), u.messages ?? [], { pulses: u.pulses, gaps: u.gaps, ...(u.fsk ? { fsk: true } : {}) }, u.log ?? []));
       li.append(an);
       uk.append(li);
     }
@@ -540,7 +540,7 @@ export function bindAlertsTab(app) {
       if (f.u) {
         what.textContent = `❓ Onbekend (${unkTitle(f.u)})`;
         val.textContent = `${f.u.count}×`;
-        li.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${unkTitle(f.u)})`, asPackets(f.u.packets, f.u.seen), f.u.messages ?? [], { pulses: f.u.pulses, gaps: f.u.gaps }, f.u.log ?? []));
+        li.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${unkTitle(f.u)})`, asPackets(f.u.packets, f.u.seen), f.u.messages ?? [], { pulses: f.u.pulses, gaps: f.u.gaps, ...(f.u.fsk ? { fsk: true } : {}) }, f.u.log ?? []));
       } else if (f.d.kind === 'tpms') {
         what.textContent = `🚗 ${s.ismNames[f.d.key] || f.d.model}`;
         val.textContent = `${(f.d.kpa / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} bar`;
@@ -643,6 +643,15 @@ export function bindAlertsTab(app) {
     return c;
   }
 
+  /** The messages of a device the app only partly understands, to compare and copy. */
+  function openFrames(d) {
+    const bits = (hex) => [...hex].map((c) => parseInt(c, 16).toString(2).padStart(4, '0')).join('');
+    const seen = new Map();
+    for (const [t, hex] of d.frames) seen.set(hex, { bits: bits(hex), hex, count: (seen.get(hex)?.count ?? 0) + 1, last: t });
+    const list = [...seen.values()].sort((a, b) => b.last - a.last);
+    openAnalyzer(`${homeName(d)} ${d.id}`, [], list, { fsk: true, decoded: true }, d.frames.map(([t, hex]) => [t, bits(hex)]));
+  }
+
   let openKey = null;
   let metric = null; // which value of a 868 MHz sensor the chart shows
   let range = 24 * 3600_000;
@@ -741,7 +750,7 @@ export function bindAlertsTab(app) {
   }
 
   function renderSrd(d) {
-    $('ismDlgSignal').hidden = !d.packet;
+    $('ismDlgSignal').hidden = !d.packet && !d.frames?.length;
     $('ismDlgTitle').textContent = d.kind === 'meter' ? `${d.icon} ${s.ismNames[d.key] || d.model}` : d.kind === 'home' ? homeName(d) : sensorName(d);
     for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
     const list = metricsOf(d);
@@ -764,7 +773,8 @@ export function bindAlertsTab(app) {
     const vs = pts.map((p) => p[1]);
     const f = (v) => `${num(v, m.decimals)}${m.unit}`;
     let st = 'Nog geen metingen in deze periode.';
-    if (!m && d.kind === 'home' && d.system === 'ramses') {
+    if (!m && d.system === 'heat38') st = 'De app leest dit apparaat, maar er kwam nog geen bericht met temperaturen.';
+    else if (!m && d.kind === 'home' && d.system === 'ramses') {
       st = d.encrypted
         ? 'De nieuwste Honeywell-regelaars versleutelen hun metingen. Je ziet dat het apparaat er is en wanneer het zendt.'
         : 'Dit apparaat is gehoord, maar er kwam nog geen meting binnen.';
@@ -898,7 +908,8 @@ export function bindAlertsTab(app) {
   $('ismDlgClose').addEventListener('click', () => dlg.close());
   $('ismDlgSignal').addEventListener('click', () => {
     const d = cur.rx.devices.get(openKey);
-    if (d?.packet) openAnalyzer(`${sensorName(d)} · ${d.model}`, [d.packet]);
+    if (d?.frames?.length) openFrames(d);
+    else if (d?.packet) openAnalyzer(`${sensorName(d)} · ${d.model}`, [d.packet]);
   });
   dlg.addEventListener('close', () => {
     openKey = null;

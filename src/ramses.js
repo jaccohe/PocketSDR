@@ -14,8 +14,9 @@
 import { hexBits, readAfterSync } from './fsk.js';
 
 export const RAMSES_US = 1e6 / 38400;
-const uart = (b) => [0, ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => (b >> k) & 1), 1];
-const SYNC = [0xff, 0x00, 0x33, 0x55, 0x53].flatMap(uart);
+export const uart = (b) => [0, ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => (b >> k) & 1), 1];
+const HEAD = [0xff, 0x00, 0x33, 0x55, 0x53];
+const SYNC = HEAD.flatMap(uart);
 /** The sync word as text, to recognise it in signals kept as unknown. */
 export const RAMSES_SYNC = SYNC.slice(20).join('');
 const END = 0x35;
@@ -24,7 +25,7 @@ const MAX_BITS = (15 + 64) * 20 + 10;
 const VERBS = ['RQ', 'I', 'W', 'RP'];
 
 /** Soft bits after the sync word -> bytes, with how sure we are of every bit. */
-function readBytes(soft) {
+export function readBytes(soft) {
   const bytes = [];
   const sure = []; // per bit: size of the difference between its two halves
   const n = Math.floor(soft.length / 20);
@@ -44,10 +45,10 @@ function readBytes(soft) {
 }
 
 /** Is the byte that ends a message at position `at`? */
-function endsAt(soft, at) {
+export function endsAt(soft, at, end = END) {
   if (at + 10 > soft.length) return false;
   let c = 0;
-  uart(END).forEach((x, i) => (c += x ? soft[at + i] : -soft[at + i]));
+  uart(end).forEach((x, i) => (c += x ? soft[at + i] : -soft[at + i]));
   return c > 4;
 }
 
@@ -238,7 +239,12 @@ export class RamsesDecoder {
 /** Bits of a message; `ids` as 24-bit numbers. */
 export function encodeRamses(header, ids, code, data, extra = []) {
   const b = [header, ...ids.flatMap((x) => [x >> 16, (x >> 8) & 255, x & 255]), ...extra, code >> 8, code & 255, data.length, ...data];
-  b.push(-b.reduce((a, x) => a + x, 0) & 255);
+  return wrapBytes(HEAD, b, END);
+}
+
+/** Preamble, start, bytes with their check byte in Manchester code, and the end. */
+export function wrapBytes(head, bytes, end) {
   const man = (x) => [3, 2, 1, 0].reduce((a, k) => (a << 2) | ((x >> k) & 1 ? 1 : 2), 0);
-  return [...hexBits('AAAAAAAA').map((x) => 1 - x), ...SYNC, ...b.flatMap((x) => [...uart(man(x >> 4)), ...uart(man(x & 15))]), ...uart(END), ...uart(0x55)];
+  const all = [...bytes, -bytes.reduce((a, x) => a + x, 0) & 255];
+  return [...hexBits('AAAAAAAA').map((x) => 1 - x), ...head.flatMap(uart), ...all.flatMap((x) => [...uart(man(x >> 4)), ...uart(man(x & 15))]), ...uart(end), ...uart(0x55)];
 }
