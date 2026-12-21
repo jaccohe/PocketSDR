@@ -7,7 +7,7 @@
 // and the calling ID in the second. The TCH carry AMBE+2 voice frames.
 // Several details follow DSD (Copyright (C) 2010 DSD Author, ISC licence).
 
-import { Fsk4, syncSymbols } from './fsk4.js';
+import { Fsk4, syncSymbols, dibitOf } from './fsk4.js';
 import { hamming12_8, crc7, toInt } from './fec.js';
 
 const BAUD = 2400;
@@ -29,6 +29,7 @@ const CC = Object.fromEntries(
     .split(' ')
     .map((h, i) => [parseInt(h, 16), i]),
 );
+const CC_LIST = Object.entries(CC).map(([code, cc]) => [Number(code), cc]);
 
 /** dPMR IDs are dialled numbers of 7 digits, where 10 is '*' (TS 102 658 A.1.2.1.1.6). */
 export function dpmrId(v) {
@@ -83,6 +84,43 @@ function decodeCch(raw) {
   };
 }
 
+/** Colour code of 24 received bits, allowing a few bit errors. */
+function colourCode(v) {
+  let best = null;
+  let bestD = 2; // codes differ in at least 3 bits, so one error can be fixed
+  for (const [code, cc] of CC_LIST) {
+    let x = code ^ v;
+    let d = 0;
+    while (x && d < bestD) {
+      x &= x - 1;
+      d++;
+    }
+    if (d < bestD) {
+      bestD = d;
+      best = cc;
+    }
+  }
+  return best;
+}
+
+/**
+ * How far the symbols are from the four ideal levels, on average (0 is
+ * perfect, about 0.5 is noise). Tells a weak signal from no signal at all.
+ */
+function spread(values) {
+  let sum = 0;
+  for (const v of values) {
+    const a = Math.abs(v);
+    sum += a > 2 ? Math.min(Math.abs(a - 3), 1) : Math.abs(a - 1);
+  }
+  return sum / values.length;
+}
+
+// A pair whose symbols spread more than this is taken as noise.
+const MAX_SPREAD = 0.58;
+// Frame pairs that may be read without seeing their FS2 (it got lost in noise).
+const FLYWHEEL = 3;
+
 export class DpmrDecoder {
   constructor(rate, { onCall, onVoice, onEnd, onBurst } = {}) {
     this.onCall = onCall;
@@ -92,10 +130,12 @@ export class DpmrDecoder {
     this.fsk = new Fsk4({ rate, baud: BAUD, syncs: SYNCS, onSync: (s) => this.sync(s) });
     this.sps = this.fsk.sps;
     this.call = null;
+    this.mode = null; // communication mode of the current call
     this.lastHeard = 0;
-    this.lastPair = -1e9;
-    this.ids = {};
-    this.stats = { pairs: 0, cchOk: 0, cchBad: 0 };
+    this.lastTry = -1e9; // time of the last FS2 that was read
+    this.last = null; // sync of the last good pair
+    this.missed = 0; // pairs read in a row without their FS2
+    this.stats = { pairs: 0, cchOk: 0, cchBad: 0, flywheel: 0 };
   }
 
   push(samples) {
@@ -114,25 +154,47 @@ export class DpmrDecoder {
       return;
     }
     // Two FS2 matches for the same frame pair: keep the first.
-    if (Math.abs(s.t - this.lastPair) < 10 * this.sps) return;
-    this.fsk.later(s.t + 373 * this.sps, () => this.pair(s));
+    if (Math.abs(s.t - this.lastTry) < 10 * this.sps) return;
+    this.lastTry = s.t;
+    this.fsk.later(s.t + 373 * this.sps, () => this.pair(s, false));
   }
 
-  pair(s) {
-    const d = this.fsk.dibits(s, 1, PAIR - 12);
+  /** While a call is on, read the next pair even when its FS2 is not found. */
+  expectNext(s) {
+    const t = s.t + PAIR * this.sps;
+    this.fsk.later(t + 380 * this.sps, () => {
+      if (!this.call || this.last !== s || Math.abs(this.lastTry - t) < 10 * this.sps) return;
+      if (this.missed >= FLYWHEEL) return;
+      this.missed++;
+      this.stats.flywheel++;
+      this.pair({ ...s, t }, true);
+    });
+  }
+
+  pair(s, flywheel) {
+    const values = new Float32Array(PAIR - 12);
+    for (let j = 0; j < values.length; j++) values[j] = this.fsk.symbol(s.t + (1 + j) * this.sps, s);
+    const d = Uint8Array.from(values, dibitOf);
     const bits = bitsOf(d);
     // Bit offsets inside the pair (after FS2).
     const cch = [decodeCch(bits.subarray(0, 72)), decodeCch(bits.subarray(384, 456))];
     for (const c of cch) c ? this.stats.cchOk++ : this.stats.cchBad++;
-    if (!cch[0] && !cch[1]) {
-      this.onBurst?.({ type: 'pair', ok: false });
+    // The colour code only uses the outer symbols, so only the high bit of each dibit counts.
+    const cc = colourCode(toInt(bits.subarray(360, 384)) | 0x555555);
+    const clean = spread(values) < MAX_SPREAD;
+    // The control channel is short and breaks first in a weak signal, while the
+    // voice (with its own error correction) is still fine. So also take a pair
+    // that is in step with the call, or whose colour code is right.
+    const inStep = this.call && this.last && Math.abs(s.t - this.last.t - PAIR * this.sps) < 3 * this.sps;
+    const ok = clean && (cch[0] || cch[1] || cc !== null || inStep);
+    if (!ok) {
+      if (!flywheel) this.onBurst?.({ type: 'pair', ok: false });
       return; // not a real frame pair, or too noisy
     }
+    if (!flywheel) this.missed = 0;
     this.stats.pairs++;
-    this.lastPair = s.t;
+    this.last = s;
     this.lastHeard = this.fsk.n;
-    const ccBits = bits.subarray(360, 384);
-    const cc = CC[toInt(ccBits) | 0x555555] ?? null;
     const info = { cc: cc ?? undefined };
     const first = cch[0] ?? cch[1];
     if (cch[0] && cch[1] && cch[1].frame === cch[0].frame + 1) {
@@ -140,13 +202,18 @@ export class DpmrDecoder {
       if (cch[0].frame === 0) info.dst = dpmrId(id);
       else if (cch[0].frame === 2) info.src = dpmrId(id);
     }
-    // Version 3 means the voice is scrambled.
-    info.encrypted = first.version === 3;
-    info.emergency = first.emergency;
-    this.onBurst?.({ type: 'pair', ok: true, frame: first.frame, mode: first.mode, version: first.version, cc });
+    if (first) {
+      // Version 3 means the voice is scrambled.
+      info.encrypted = first.version === 3;
+      info.emergency = first.emergency;
+      this.mode = first.mode;
+    }
+    this.onBurst?.({ type: 'pair', ok: true, frame: first?.frame, mode: first?.mode, version: first?.version, cc, flywheel });
     this.updateCall(info);
-    // Communication modes 0, 1 and 5 carry voice.
-    if ([0, 1, 5].includes(first.mode)) {
+    this.expectNext(s);
+    // Communication modes 0, 1 and 5 carry voice. Without a readable control
+    // channel yet, assume voice: on PMR446 nearly everything is.
+    if (this.mode === null || [0, 1, 5].includes(this.mode)) {
       const frames = [];
       for (const base of [72, 456]) for (let j = 0; j < 4; j++) frames.push(bits.slice(base + j * 72, base + j * 72 + 72));
       this.onVoice?.(frames, this.call);
@@ -164,6 +231,8 @@ export class DpmrDecoder {
   endCall() {
     if (!this.call) return;
     this.call = null;
+    this.mode = null;
+    this.last = null;
     this.onEnd?.();
   }
 }
