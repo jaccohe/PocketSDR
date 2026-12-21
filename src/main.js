@@ -373,7 +373,7 @@ function activity() {
   if (scanning) return { text: `Scanner · ${currentPlan().label}`, tab: 'scan' };
   if (sweeping) return { text: 'Band sweep', tab: 'sweep' };
   if (finding) return { text: 'Zenders zoeken', tab: 'rx' };
-  const ps = settings.mode === 'WBFM' && rds.state.ps.trim() ? ` · ${rds.state.ps.trim()}` : '';
+  const ps = settings.mode === 'WBFM' && rdsName() ? ` · ${rdsName()}` : '';
   return { text: `${settings.mode === 'WBFM' ? 'FM' : settings.mode} ${formatMHz(settings.frequency).replace('.', ',')} MHz${ps}`, tab: 'rx' };
 }
 
@@ -955,7 +955,7 @@ function toggleRecord() {
     return;
   }
   if (!radio?.isPlaying() || scanning || sweeping || job) return;
-  const name = settings.mode === 'WBFM' && rds.state.ps.trim() ? rds.state.ps.trim() : `${formatMHz(settings.frequency)} MHz`;
+  const name = (settings.mode === 'WBFM' && rdsName()) || `${formatMHz(settings.frequency)} MHz`;
   recorder.start({ label: name, frequency: settings.frequency, mode: settings.mode, source: 'radio' }, settings.mode === 'WBFM' ? 48000 : 16000);
 }
 
@@ -986,20 +986,59 @@ function scanRecord() {
 
 // ---------- RDS ----------
 
-rds.onUpdate = () => updateRds();
+// What each station sent last time, so its name shows right away after tuning
+// (and after a new search) instead of disappearing until RDS comes in again.
+const RDS_CACHE_KEY = 'pocketsdr.rdsCache';
+const rdsCache = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(RDS_CACHE_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+})();
+function rememberRds(hz, st) {
+  const ps = st.ps.trim();
+  if (!hz || !ps) return;
+  const old = rdsCache[hz];
+  if (old && old.ps === ps && old.pty === st.pty && old.pi === st.pi && (old.rt === st.rt || !st.rt)) return;
+  rdsCache[hz] = { ps, pty: st.pty, pi: st.pi, rt: st.rt || old?.rt || '', t: Date.now() };
+  try {
+    localStorage.setItem(RDS_CACHE_KEY, JSON.stringify(rdsCache));
+  } catch { /* storage full: not critical */ }
+}
+
+// After a reload no tune() has run yet: the saved frequency is the one playing.
+rds.tunedTo ??= settings.frequency;
+
+/** Name of the station tuned to: live from RDS, else from last time. */
+function rdsName() {
+  return (rds.psComplete < 1 && rdsCache[rds.tunedTo]?.ps) || rds.state.ps.trim();
+}
+
+rds.onUpdate = () => {
+  // Only a name that came in whole since tuning is trusted enough to keep.
+  if (rds.psComplete >= 1) rememberRds(rds.tunedTo, rds.state);
+  updateRds();
+};
 function updateRds() {
-  const st = rds.state;
+  const live = rds.state;
+  const cached = rdsCache[rds.tunedTo];
+  // Until the station's own name is complete, show what it sent last time.
+  const useCache = !!cached && rds.psComplete < 1;
+  const st = useCache ? { ...live, ps: cached.ps.padEnd(8), rt: live.rt || cached.rt, pty: live.pty ?? cached.pty, pi: live.pi ?? cached.pi } : live;
   const on = settings.mode === 'WBFM' && !scanning && !sweeping && !job && radio?.isPlaying();
   const has = on && (st.ps.trim() || st.rt);
-  $('rdsBadge').classList.toggle('off', !(on && st.groups > 0));
+  $('rdsBadge').classList.toggle('off', !(on && live.groups > 0));
   $('rdsBox').hidden = !has;
   if (!has) return;
+  $('rdsBox').classList.toggle('cached', useCache);
   $('rdsPs').textContent = st.ps;
   $('rdsRt').textContent = st.rt;
   const meta = [];
   if (st.pty) meta.push(PTY_NAMES[st.pty]);
   if (st.pi !== null) meta.push(`PI ${st.pi.toString(16).toUpperCase().padStart(4, '0')}`);
   if (st.tp) meta.push(st.ta ? 'Verkeersinfo nu' : 'Verkeersinfo');
+  if (useCache) meta.push('vorige keer');
   $('rdsMeta').textContent = meta.join(' · ');
   updateNow();
 }
@@ -1926,18 +1965,29 @@ function pickStations(channels) {
     .sort((a, b) => a.hz - b.hz);
 }
 
+// Only stations this far above the noise get their name read: below it RDS
+// rarely decodes, and waiting for it is what made the search slow.
+const RDS_MIN_SNR = 15;
+// Samples still in flight from the previous frequency must not reach the decoder.
+const RDS_SETTLE_MS = 120;
+// No RDS sync this long after tuning: the station sends no RDS (or too weak).
+const RDS_NONE_MS = 1200;
+// Never wait longer than this for a full name; a partial name is kept.
+const RDS_MAX_MS = 3000;
+
 /** Listens to a station briefly to read its name from RDS. */
 async function readStationName(hz) {
-  rds.reset();
   rds.tunedTo = hz;
   await radio.setFrequency(hz);
+  await new Promise((r) => setTimeout(r, RDS_SETTLE_MS));
+  rds.reset();
   const t0 = performance.now();
   while (!findAbort) {
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 50));
     const t = performance.now() - t0;
-    if (rds.psComplete >= 1 && t > 600) break;
-    if (t > 1800 && rds.state.groups === 0) break; // no RDS
-    if (t > 4500) break;
+    if (rds.psComplete >= 1) break; // all four parts of the name came from this station
+    if (t > RDS_NONE_MS && rds.state.groups === 0) break;
+    if (t > RDS_MAX_MS) break;
   }
   const st = rds.state;
   return { ps: st.ps.trim(), rt: st.rt, pty: st.pty, pi: st.pi };
@@ -1967,6 +2017,10 @@ async function findStations() {
   findAbort = false;
   found = [];
   applyMode('WBFM');
+  // FM broadcast is heard on the dongle's centre. After AM or NBFM the
+  // demodulator still listened 103 kHz beside it (rxTune), so every name was
+  // read from the neighbouring channel.
+  demodulator.setFrequencyOffset(0);
   demodulator.setVolume(0);
   updateFoundUi('De FM-band meten…');
   try {
@@ -1976,13 +2030,25 @@ async function findStations() {
     await radio.setOptions({});
     await radio.setGain(settings.autoGain ? null : settings.gain);
     await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
-    for (let i = 0; i < stations.length && !findAbort; i++) {
-      const c = stations[i];
-      updateFoundUi(`Zender ${i + 1} van ${stations.length}: ${formatMHz(c.hz).replace('.', ',')} MHz…`, 40 + (60 * i) / stations.length);
-      const info = await readStationName(c.hz);
-      found.push({ ...c, ...info });
+    // Step 1 done: every frequency with a signal is in the list right away.
+    // Names from earlier searches or listening show straight away; a fresh read replaces them.
+    found = stations.map((c) => {
+      const k = rdsCache[c.hz];
+      return { ...c, ps: k?.ps ?? '', pty: k?.pty ?? null, pi: k?.pi ?? null, cached: !!k, pending: c.snr >= RDS_MIN_SNR };
+    });
+    // Step 2: only the strong ones get their name read, strongest first.
+    const strong = found.filter((f) => f.pending).sort((a, b) => b.snr - a.snr);
+    for (let i = 0; i < strong.length && !findAbort; i++) {
+      const f = strong[i];
+      updateFoundUi(`${stations.length} frequenties gevonden. Naam ${i + 1} van ${strong.length}: ${formatMHz(f.hz).replace('.', ',')} MHz…`, 40 + (60 * i) / strong.length);
+      const info = await readStationName(f.hz);
+      // Keep the earlier name when this read came up empty (weak moment, slow RDS).
+      if (info.ps) Object.assign(f, info, { cached: false });
+      f.pending = false;
+      if (rds.psComplete >= 1) rememberRds(f.hz, rds.state);
       renderFound();
     }
+    for (const f of found) f.pending = false;
   } finally {
     sweeper.cancel();
     finding = false;
@@ -2021,7 +2087,10 @@ function renderFound() {
     fq.textContent = formatMHz(f.hz).replace(/0+$/, '').replace(/\.$/, '.0').replace('.', ',');
     const n = document.createElement('span');
     n.className = 'n';
-    n.textContent = f.ps || 'Geen naam (geen RDS)';
+    n.textContent = f.ps || (f.pending ? 'Naam lezen…' : f.snr < RDS_MIN_SNR ? 'Zwak signaal' : 'Geen naam (geen RDS)');
+    n.classList.toggle('pending', !!f.pending && !f.ps);
+    n.classList.toggle('cached', !!f.cached && !!f.ps);
+    if (f.cached && f.ps) n.title = 'Naam van de vorige keer';
     if (f.pty) {
       const small = document.createElement('small');
       small.textContent = PTY_NAMES[f.pty];
