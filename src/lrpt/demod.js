@@ -47,9 +47,14 @@ class Acquisition {
 
   spectrum(I, Q, fourth, acc) {
     const { re, im, window: w } = this;
+    // Bring the power to 1 first: the powers of a weak signal are too small
+    // for 32 bit numbers (and very slow to compute with).
+    let power = 1e-20;
+    for (let i = 0; i < NFFT; i++) power += I[i] * I[i] + Q[i] * Q[i];
+    const g = NFFT / power;
     for (let i = 0; i < NFFT; i++) {
-      let a = I[i] * I[i] - Q[i] * Q[i];
-      let b = 2 * I[i] * Q[i];
+      let a = (I[i] * I[i] - Q[i] * Q[i]) * g;
+      let b = 2 * I[i] * Q[i] * g;
       if (fourth) {
         const c = a * a - b * b;
         b = 2 * a * b;
@@ -67,8 +72,6 @@ class Acquisition {
   /** Feeds NFFT samples; returns the best guess { hz, offset, strength }. */
   add(I, Q) {
     this.spectrum(I, Q, false, this.p2);
-    this.spectrum(I, Q, true, this.p4);
-    this.blocks++;
     const bin = this.rate / NFFT;
     const at = (p, hz) => {
       const k = Math.round(hz / bin);
@@ -92,8 +95,13 @@ class Acquisition {
     best = { hz: topHz, offset: true, strength: top / ((sum - top) / n || 1) };
     // Plain QPSK doesn't give those lines, but OQPSK does give some at the
     // fourth power, so this order matters.
-    if (best.strength >= LINE_MIN) return best;
+    if (best.strength >= LINE_MIN) {
+      this.blocks++;
+      return best;
+    }
     // QPSK: one line at 4f.
+    this.spectrum(I, Q, true, this.p4);
+    this.blocks++;
     sum = 0;
     n = 0;
     top = 0;

@@ -55,7 +55,7 @@ Bij elke push naar `main` bouwt de workflow in `.github/workflows/pages.yml` de 
 
 ### Data: RDS, vliegtuigen, schepen, P2000 en 433 MHz
 
-De app heeft onderin vijf tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart** en **Meldingen**. Een RTL-SDR luistert maar naar één frequentie tegelijk, dus er draait steeds één ding. Bovenin staat wat de dongle nu doet; tik erop om naar dat tabblad te gaan. Starten op een ander tabblad schakelt over.
+De app heeft onderin zes tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart**, **Ruimte** en **Meldingen**. Een RTL-SDR luistert maar naar één frequentie tegelijk, dus er draait steeds één ding. Bovenin staat wat de dongle nu doet; tik erop om naar dat tabblad te gaan. Starten op een ander tabblad schakelt over.
 
 - **RDS** (Radio): bij FM-radio de zendernaam, de radiotekst (vaak het nummer dat speelt), het genre en verkeersinfo.
 - **Opnemen** (Radio en Scanner): ⏺ neemt op wat je hoort. In de scanner kun je elk gesprek automatisch laten opnemen, met kanaal en tijd. Opnames staan in IndexedDB op het toestel en zijn als WAV te bewaren of te delen.
@@ -70,6 +70,12 @@ De app heeft onderin vijf tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart*
 - **433 MHz** (Meldingen): bandenspanningssensoren (TPMS) van Renault/Dacia, Citroën/Peugeot, Hyundai/Kia (VDO), Ford, Toyota en Honda/Hyundai (TRW), en thermometers van het type Nexus, Rubicson, Prologue en Alecto, knoppen/deurbellen/sensoren met EV1527 of PT2262, en KlikAanKlikUit.
 
 De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism`, `test:tpms` (de laatste drie ook met een bestand als argument). TPMS is getest op echte opnames uit rtl_433_tests (verwacht in `/tmp/r433/rtl_433_tests`, anders overgeslagen); POCSAG, ACARS en de RS41 alleen met zelfgemaakte signalen. ACARS volgt de werkwijze van acarsdec, de RS41 de beschrijving in rs1729/RS. De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
+
+### Weersatellieten (Meteor-M)
+
+Op het tabblad **Ruimte** ontvangt de app foto's van de aarde, rechtstreeks van de weersatellieten Meteor-M2-3 en M2-4 (LRPT, 137,9 MHz; de NOAA-satellieten met APT zijn uitgezet). De app rekent uit wanneer ze overkomen, geeft 10 minuten van tevoren een melding zolang hij open is, zet overkomsten in de agenda (met alarm, dus ook met de app dicht) en kan vanzelf beginnen met ontvangen. Het beeld verschijnt regel voor regel; elke overkomst wordt met alle kanalen bewaard (de laatste 20) en is als foto te delen. Een V-dipool met staafjes van ongeveer 53 cm is genoeg.
+
+De ontvanger (`src/lrpt/`) draait in een web worker: OQPSK op 72.000 symbolen/s (en QPSK van de oude Meteor-M2), Viterbi, Reed-Solomon, CCSDS-pakketten en JPEG-stroken. `npm run test:lrpt` test hem met een nagebootste satelliet, tot 3 dB Es/N0 en met Doppler, en op een echte opname als die er is (3 seconden, uit [sdroxide](https://github.com/dividebysandwich/sdroxide)). De baangegevens komen van [CelesTrak](https://celestrak.org). Werkwijze nagelopen met [SatDump](https://github.com/SatDump/SatDump) en [meteor_decode](https://github.com/dbdexter-dev/meteor_decode); er is geen code van overgenomen.
 
 ### DAB+ (digitale radio)
 
@@ -97,6 +103,8 @@ src/pocsag.js         POCSAG-pagers
 src/acars.js          ACARS (AM, MSK 2400)
 src/sonde.js          radiosondes (RS41: GFSK, Reed-Solomon, GPS)
 src/tpms.js           bandenspanningssensoren
+src/lrpt/             weersatellieten (Meteor-M LRPT): demodulator, foutcorrectie, beeld, worker en demo
+src/orbit.js          banen en overkomsten van satellieten
 src/flex.js           P2000 (FLEX, BCH)
 src/ism.js            433 MHz-apparaten (pulsen meten + protocollen)
 src/recorder.js       opnemen en opnames bewaren

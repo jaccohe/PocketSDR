@@ -284,6 +284,7 @@ export class FrameDecoder {
 
   reset() {
     this.soft = new Float32Array(0);
+    this.skip = 0; // soft values to pass over
     this.way = null; // { shift, swap, flip }: how to read the pairs
     this.poor = 0;
     this.restart();
@@ -303,6 +304,11 @@ export class FrameDecoder {
   }
 
   push(soft) {
+    if (this.skip) {
+      const n = Math.min(this.skip, soft.length);
+      this.skip -= n;
+      soft = soft.subarray(n);
+    }
     const s = new Float32Array(this.soft.length + soft.length);
     s.set(this.soft);
     s.set(soft, this.soft.length);
@@ -311,7 +317,12 @@ export class FrameDecoder {
       if (!this.way) {
         const found = this.findWay(s.subarray(pos, pos + 2 * TEST + 2));
         if (!found) {
-          pos += 2 * BLOCK;
+          // Trying is 12 times the work of decoding, so not for every block.
+          pos += 2 * BLOCK * 6;
+          if (pos > s.length) {
+            this.skip = pos - s.length;
+            pos = s.length;
+          }
           continue;
         }
         this.way = found;
@@ -325,7 +336,7 @@ export class FrameDecoder {
       this.addBits(out);
       // Too many errors: the signal is gone, or the carrier slipped a quarter turn.
       this.poor = this.viterbi.errorRate > 0.13 ? this.poor + 1 : 0;
-      if (this.poor >= 3) {
+      if (this.poor % 6 === 3) {
         const better = this.findWay(s.subarray(pos, pos + 2 * TEST + 2));
         if (better || this.poor > 40) this.way = null;
         if (better) continue;

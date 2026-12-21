@@ -17,6 +17,7 @@ const MHz = 1e6;
  *   { kind: 'alerts', what: 'p2000'|... }   open Meldingen and start that receiver
  *   { kind: 'scanner', plan: 'pmr'|... }    open the Scanner on that plan
  *   { kind: 'dab' }                         DAB+ on that channel
+ *   { kind: 'space', what: 'weather' }      open Ruimte and start that receiver
  *   { kind: 'air' }, { kind: 'marine' }     airband / marifoon on the map tab
  * More specific entries come first: the first that matches wins.
  */
@@ -27,7 +28,7 @@ const SPOT = [
   { id: 'aprs', name: 'APRS (zendamateurs)', info: 'Posities en berichten van zendamateurs, 1200 baud packet.', at: 144.8e6, tol: 12e3, mode: 'NBFM', action: { kind: 'map', what: 'aprs', label: '📡 APRS op de kaart' } },
   { id: 'p2000', name: 'P2000 (hulpdiensten)', info: 'Oproepen voor brandweer, ambulance en politie (FLEX-pagers).', at: 169.65e6, tol: 25e3, mode: 'NBFM', action: { kind: 'alerts', what: 'p2000', label: '🚨 P2000-meldingen' } },
   { id: 'pocsag', name: 'POCSAG-pagers (DAPNET)', info: 'Pagerberichten van het amateurnetwerk DAPNET.', at: 439.9875e6, tol: 12e3, mode: 'NBFM', action: { kind: 'alerts', what: 'pocsag', label: '📟 POCSAG-berichten' } },
-  { id: 'noaa', name: 'Weersatelliet (NOAA / Meteor)', info: 'Weersatellieten die overkomen; elke paar uur een paar minuten te horen.', at: [137.1e6, 137.62e6, 137.9125e6, 137.9e6], tol: 25e3, mode: 'WBFM' },
+  { id: 'meteor', name: 'Weersatelliet (Meteor-M)', info: 'Zendt digitale foto\'s van de aarde terwijl hij overkomt, een paar keer per dag ongeveer een kwartier.', at: [137.1e6, 137.9e6], tol: 60e3, mode: 'WBFM', action: { kind: 'space', what: 'weather', label: '🛰 Ontvang de foto' } },
   { id: 'gps', name: 'GPS / Galileo (L1)', info: 'Navigatiesatellieten. Het signaal ligt onder de ruis: een piek hier komt meestal van iets anders.', at: 1575.42e6, tol: 2e6, mode: 'NBFM' },
 ];
 
@@ -39,7 +40,7 @@ const BANDS = [
   { id: 'fm', label: 'FM', name: 'FM-omroep', info: 'Radiozenders, met RDS (zendernaam).', start: 87.5e6, stop: 108e6, prio: 1, mode: 'WBFM', action: { kind: 'listen', label: '📻 Luister naar deze zender' } },
   { id: 'vor', label: 'VOR', name: 'Navigatiebaken (VOR/ILS)', info: 'Bakens voor vliegtuigen: een draaggolf met een morse-code als naam.', start: 108e6, stop: 117.975e6, prio: 5, mode: 'AM', action: { kind: 'listen', label: '🎧 Luister (AM)' } },
   { id: 'air', label: 'Lucht', name: 'Luchtvaart (spraak)', info: 'Piloten en verkeersleiding, AM. Vaak stil tussen de gesprekken.', start: 118e6, stop: 137e6, prio: 1, mode: 'AM', action: { kind: 'air', label: '✈ Luister (luchtvaart)' } },
-  { id: 'wx', label: 'Sat', name: 'Weersatellieten', info: 'NOAA en Meteor; alleen als er een overkomt.', start: 137e6, stop: 138e6, prio: 7, mode: 'WBFM' },
+  { id: 'wx', label: 'Sat', name: 'Weersatellieten', info: 'Meteor-M zendt hier foto\'s van de aarde; alleen als er een overkomt.', start: 137e6, stop: 138e6, prio: 7, mode: 'WBFM', action: { kind: 'space', what: 'weather', label: '🛰 Weersatellieten' } },
   { id: 'ham2', label: '2m', name: '2m amateurband', info: 'Zendamateurs: FM-spraak, repeaters (145,6–145,8) en APRS op 144,800.', start: 144e6, stop: 146e6, prio: 3, mode: 'NBFM', action: { kind: 'listen', label: '🎧 Luister (FM smal)' } },
   { id: 'marine', label: 'Marifoon', name: 'Marifoon', info: 'Scheepvaart: kanaal 16 is nood en aanroep.', start: 156e6, stop: 163e6, prio: 2, mode: 'NBFM', action: { kind: 'marine', label: '🚢 Luister (marifoon)' } },
   { id: 'p2000', label: 'P2000', name: 'Pagers (169 MHz)', info: 'Semafoon- en P2000-band.', start: 169.4e6, stop: 169.8e6, prio: 4, mode: 'NBFM', action: { kind: 'alerts', what: 'p2000', label: '🚨 P2000-meldingen' } },

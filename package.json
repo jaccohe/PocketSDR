@@ -29,7 +29,7 @@
     "@jtarrio/signals": "^0.10.2",
     "@jtarrio/webrtlsdr": "^3.0.7",
     "leaflet": "^1.9.4",
-    "satellite.js": "^7.2.0"
+    "satellite.js": "^6.0.2"
   },
   "devDependencies": {
     "vite": "^6.0.0"

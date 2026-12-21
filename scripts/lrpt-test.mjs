@@ -7,6 +7,8 @@ import os from 'node:os';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import { LrptDecoder } from '../src/lrpt/decoder.js';
 import { FrameMaker, LrptModulator } from '../src/lrpt/modulator.js';
+import { Tuner, CHANNEL_RATE } from '../src/lrpt/tuner.js';
+import { LRPT_CENTER, LRPT_FREQS, LRPT_RATE } from '../src/lrpt/plan.js';
 import { Picture } from '../src/lrpt/picture.js';
 
 const check = (name, ok, info = '') => parentPort.postMessage({ ok, line: `${ok ? 'ok  ' : 'FOUT'} ${name} ${info}` });
@@ -64,7 +66,42 @@ function simulate({ esn0, seconds = 8, hz = 0, sweep = 0, ppm = 0, offset = true
 }
 const show = (r) => `frames ${r.good} goed ${r.bad} fout, ${r.pic.rows} rijen, SNR ${r.snr?.toFixed(1)} dB, ${r.carrier?.toFixed(0)} Hz, beeldfout ${r.error.toFixed(1)}`;
 
+/** The way the app does it: the dongle's bytes, both frequencies in one view. */
+function dongle(which) {
+  const maker = new FrameMaker(scene);
+  const mod = new LrptModulator(LRPT_RATE, () => maker.next());
+  const pics = LRPT_FREQS.map(() => new Picture());
+  const decs = pics.map((p) => new LrptDecoder(CHANNEL_RATE, (s) => p.add(s)));
+  const tuner = new Tuner(LRPT_FREQS.map((hz) => hz - LRPT_CENTER));
+  const hz = LRPT_FREQS[which] - LRPT_CENTER + 2700;
+  const sigma = Math.sqrt((10 ** -0.7 * (LRPT_RATE / 72_000)) / 2);
+  const N = 65_000;
+  const seconds = 4;
+  let spent = 0;
+  for (let n = 0; n < LRPT_RATE * seconds; n += N) {
+    const I = new Float32Array(N);
+    const Q = new Float32Array(N);
+    mod.fill(I, Q);
+    const a = new Uint8ClampedArray(N);
+    const b = new Uint8ClampedArray(N);
+    for (let i = 0; i < N; i++) {
+      const p = (2 * Math.PI * hz * (n + i)) / LRPT_RATE;
+      // A weak signal next to the spike in the middle that every dongle has.
+      a[i] = 128 + 5 * (I[i] * Math.cos(p) - Q[i] * Math.sin(p) + sigma * gauss() + 1);
+      b[i] = 128 + 5 * (I[i] * Math.sin(p) + Q[i] * Math.cos(p) + sigma * gauss());
+    }
+    const t0 = performance.now();
+    tuner.process(a, b, (k, x, y) => decs[k].process(x, y));
+    spent += performance.now() - t0;
+  }
+  const st = decs[which].status();
+  const other = decs[1 - which].status();
+  check(`dongle, ${LRPT_FREQS[which] / 1e6} MHz`, st.good > 28 && other.good === 0, `frames ${st.good} goed, ${st.bad} fout, SNR ${st.snr?.toFixed(1)} dB, rekentijd ${((spent / seconds / 1000) * 100).toFixed(0)}%`);
+}
+
 const cases = [
+  () => dongle(0),
+  () => dongle(1),
   ...[0, 1.6, 2.9, 4.4].map((turn) => () => {
     const r = simulate({ esn0: 12, seconds: 4, turn, hz: 137 * turn });
     check(`OQPSK, fase ${turn}`, r.good > 28 && r.bad === 0 && r.error < 4, show(r));

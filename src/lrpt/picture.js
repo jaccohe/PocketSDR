@@ -122,7 +122,7 @@ export function stretch(ch, rows, invert = false) {
 const EARTH = 6371;
 const ALTITUDE = 820;
 const SWATH = 2800;
-export const FLAT_WIDTH = 2400;
+export const FLAT_WIDTH = 2760; // then a pixel is about 1 km in both directions
 export const SOURCE = (() => {
   const angle = (ground) => {
     const a = ground / EARTH;
@@ -145,30 +145,39 @@ export function views(apids) {
 }
 
 /**
- * Draws rows [from, to) of a view as RGBA pixels.
- * opts: { view, flip (north up), flat (stretched edges) }
+ * Draws a view as RGBA pixels. opts: view, flip (turn it upside down, for a
+ * satellite flying north), flat (widen the edges), scale (keep 1 in so many pixels).
  */
-export function render(pic, { view, flip = false, flat = true }, curves, from = 0, to = pic.rows) {
-  const W = flat ? FLAT_WIDTH : WIDTH;
-  const H = (to - from) * 8;
-  const out = new Uint8ClampedArray(W * H * 4);
-  // Colour: vegetation is bright in channel 2 and dark in 1, clouds are bright in both.
+export function render(pic, { view, flip = false, flat = true, scale = 1 }, curves) {
+  const fullW = flat ? FLAT_WIDTH : WIDTH;
+  const fullH = pic.height;
+  const width = Math.floor(fullW / scale);
+  const height = Math.floor(fullH / scale);
+  const data = new Uint8ClampedArray(width * height * 4);
+  // Colour: plants are bright in channel 2 and dark in 1, clouds are bright in both.
   const list = view === 'color' ? [65, 65, 64] : [+view, +view, +view];
   const ch = list.map((a) => pic.channels.get(a));
-  if (ch.some((c) => !c)) return { width: W, height: H, data: out };
+  if (ch.some((c) => !c)) return { width, height, data };
   const lut = list.map((a) => curves.get(a));
-  for (let y = 0; y < H; y++) {
-    const line = from * 8 + y;
-    const row = line >> 3;
-    let o = (flip ? H - 1 - y : y) * W * 4;
-    for (let x = 0; x < W; x++, o += 4) {
-      const c = flip ? W - 1 - x : x;
-      const sx = flat ? SOURCE[c] : c;
-      const strip = row * STRIPS + ((sx / STRIP_WIDTH) | 0);
-      const p = line * WIDTH + sx;
-      for (let k = 0; k < 3; k++) out[o + k] = ch[k].have[strip] ? lut[k][ch[k].px[p]] : 0;
-      out[o + 3] = 255;
+  const cols = Uint16Array.from({ length: width }, (_, x) => {
+    const c = flip ? fullW - 1 - x * scale : x * scale;
+    return flat ? SOURCE[c] : c;
+  });
+  let o = 0;
+  for (let y = 0; y < height; y++) {
+    const line = flip ? fullH - 1 - y * scale : y * scale;
+    const strips = (line >> 3) * STRIPS;
+    for (let x = 0; x < width; x++, o += 4) {
+      const strip = strips + ((cols[x] / STRIP_WIDTH) | 0);
+      const p = line * WIDTH + cols[x];
+      for (let k = 0; k < 3; k++) data[o + k] = ch[k].have[strip] ? lut[k][ch[k].px[p]] : 0;
+      data[o + 3] = 255;
     }
   }
-  return { width: W, height: H, data: out };
+  return { width, height, data };
+}
+
+/** The brightness curves for all channels; heat images are turned over so cold clouds are white. */
+export function curvesFor(pic) {
+  return new Map([...pic.channels].map(([apid, c]) => [apid, stretch(c, pic.rows, !!CHANNELS[apid].heat)]));
 }

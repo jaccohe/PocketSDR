@@ -1,6 +1,6 @@
 // Network-first service worker: always fetch fresh files (bypassing the
 // browser's HTTP cache), and fall back to the cached copy only when offline.
-const CACHE = 'pocketsdr-v40';
+const CACHE = 'pocketsdr-v41';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) =>
@@ -24,5 +24,18 @@ self.addEventListener('fetch', (e) => {
         return res;
       })
       .catch(() => caches.match(e.request)),
+  );
+});
+
+// A tap on the alert of a satellite pass: show the app on that satellite.
+self.addEventListener('notificationclick', (e) => {
+  const space = e.notification.data?.space;
+  e.notification.close();
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (all) => {
+      if (!all.length) return self.clients.openWindow('./');
+      all[0].postMessage({ openSpace: space });
+      return all[0].focus();
+    }),
   );
 });
