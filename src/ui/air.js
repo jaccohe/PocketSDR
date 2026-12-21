@@ -1,19 +1,9 @@
 // Airband listening on the map tab: Schiphol and Eelde frequencies (and your own), AM
 // with squelch, and in silences a short hop to 1090 MHz to update the aircraft.
 
-const $ = (id) => document.getElementById(id);
+import { channelHz } from '../airband.js';
 
-/**
- * Real frequency of a channel as written in the AIP. Channels in 8.33 kHz
- * steps are named x.xx5 / x.x10 / x.x15 (and so on): 118.705 is 118.700 MHz,
- * 118.710 is 118.7083 MHz. Other values are 25 kHz channels.
- */
-export function channelHz(mhzValue) {
-  const khz = Math.round(mhzValue * 1000);
-  const r = khz % 25;
-  if (r === 5 || r === 10 || r === 15) return Math.round((khz - r) * 1000 + ((r / 5 - 1) * 25_000) / 3);
-  return khz * 1000;
-}
+const $ = (id) => document.getElementById(id);
 
 // Frequencies as channel names (8.33 kHz names like 118.705 are converted).
 // Sources: Schiphol from the list by PD1E (qsl.net/pd1e); the civil airports
@@ -70,21 +60,6 @@ export function bindAir(app) {
     app.save();
   });
 
-  s.airScanAtis ??= false;
-  $('airScanAtis').checked = s.airScanAtis;
-  $('airScanAtis').addEventListener('change', () => {
-    s.airScanAtis = $('airScanAtis').checked;
-    app.save();
-    if (app.air.scanning) app.air.scan(scanList());
-  });
-
-  /** The frequencies of the chosen airfield that the scan goes through. */
-  function scanList() {
-    const all = AIRFIELDS.find((a) => a.name === sel.value).freqs;
-    const list = s.airScanAtis ? all : all.filter((f) => !/ATIS/i.test(f.name));
-    return list.length ? list : all;
-  }
-
   // Airfield picker.
   const sel = $('airField');
   for (const a of AIRFIELDS) {
@@ -97,7 +72,6 @@ export function bindAir(app) {
   sel.addEventListener('change', () => {
     s.airField = sel.value;
     app.save();
-    if (app.air.scanning) app.air.scan(scanList());
     render();
   });
 
@@ -120,24 +94,16 @@ export function bindAir(app) {
       li.append(b);
       ul.append(li);
     }
-    const scanning = app.air.scanning;
     $('airStop').hidden = !cur;
-    $('airSkip').hidden = !scanning;
-    $('airScan').hidden = scanning;
     $('airNow').textContent = cur
       ? app.air.hopping
         ? `${cur.name}: even naar 1090 MHz voor de vliegtuigen…`
-        : scanning
-          ? app.air.talking
-            ? `Scan blijft staan: ${cur.name} · ${cur.ch ?? mhz(cur.hz)} MHz · er wordt gepraat`
-            : `Scannen… ${cur.name}`
-          : `${cur.name} · ${cur.ch ?? mhz(cur.hz)} MHz · ${app.air.talking ? 'er wordt gepraat' : 'stil (squelch dicht)'}`
-      : 'Luister mee met de verkeerstoren (AM, 118–137 MHz). Kies een vliegveld en tik op een frequentie, of op Scan om langs alle frequenties te gaan.';
+        : `${cur.name} · ${cur.ch ?? mhz(cur.hz)} MHz · ${app.air.talking ? 'er wordt gepraat' : 'stil (squelch dicht)'}`
+      : 'Luister mee met de verkeerstoren (AM, 118–137 MHz). Kies een vliegveld en tik op een frequentie, of op Scanner om alle frequenties in de buurt langs te gaan.';
   }
 
   $('airStop').addEventListener('click', () => app.air.stop());
-  $('airScan').addEventListener('click', () => app.air.scan(scanList()));
-  $('airSkip').addEventListener('click', () => app.air.skip());
+  $('airScan').addEventListener('click', () => app.openAirScan());
   $('airCustom').addEventListener('submit', (e) => {
     e.preventDefault();
     const v = parseFloat($('airFreq').value.replace(',', '.'));

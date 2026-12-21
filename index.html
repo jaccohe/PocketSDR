@@ -156,6 +156,13 @@
   </div>
 
   <div id="scanView" hidden>
+    <div class="seg" id="scanSeg" role="tablist" aria-label="Soort scanner">
+      <button data-kind="radios" class="active">📻 Portofoons</button>
+      <button data-kind="air">✈ Vliegtuigen</button>
+    </div>
+    <!-- Filled by src/ui/airscan.js -->
+    <div id="airScanPanel" hidden></div>
+    <div id="scanRadios">
     <section class="scan-now">
       <div id="scanChannel" class="scan-channel">Scanner staat uit</div>
       <div id="scanDetail" class="hint">Kies een band en druk op Start scan.</div>
@@ -203,6 +210,7 @@
       <p class="hint">Afstemming is exact op de kanaalfrequentie. Klopt hij er toch naast, zet dan de frequentiecorrectie (ppm) op het tabblad Ontvanger.</p>
       <p class="hint">Digitale portofoons worden ontcijferd: DMR446 in de band PMR446 en dPMR446 in de band dPMR446. Je ziet de kleurcode en wie met wie praat, en hoort de spraak via de open-source decoder mbelib (AMBE+2). Versleutelde of gescramblede gesprekken zijn niet te verstaan.</p>
     </footer>
+    </div>
   </div>
 
   <div id="sweepView" hidden>
@@ -289,13 +297,11 @@
       <div class="air-head">
         <h2>🎧 Luchtvaartradio</h2>
         <span class="air-btns">
-          <button id="airScan" class="secondary">🔁 Scan</button>
-          <button id="airSkip" class="secondary" hidden>⏭ Overslaan</button>
+          <button id="airScan" class="secondary">🔁 Scanner</button>
           <button id="airStop" class="secondary" hidden>■ Stop</button>
         </span>
       </div>
       <p id="airNow" class="hint">Luister mee met de verkeerstoren (AM, 118–137 MHz). Kies een vliegveld en tik op een frequentie.</p>
-      <label class="check"><input id="airScanAtis" type="checkbox"> ATIS meenemen in de scan (praat altijd, dus de scan blijft erop hangen)</label>
       <label class="check"><input id="airHop" type="checkbox" checked> Vliegtuigen tussendoor bijwerken (de dongle springt in stiltes even naar 1090 MHz)</label>
       <select id="airField" class="air-field" aria-label="Vliegveld"></select>
       <ul id="airList" class="air-list"></ul>

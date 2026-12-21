@@ -11,6 +11,7 @@ import { Scope } from './scope.js';
 import { Sweeper, SweepView, SWEEP_RATE, HOP_HZ, BANDS, guessMode, channelAt } from './sweep.js';
 import { identify } from './sweep-id.js';
 import { ChannelScanner, PLANS, MODE_BW, planTuning, channelName } from './scanner.js';
+import { AirScanner, AIRSCAN_RATE } from './airscan.js';
 import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.js';
 import { DigitalReceiver, VoicePlayer } from './digital/receiver.js';
 import { AmbeDecoder } from './digital/ambe.js';
@@ -35,6 +36,7 @@ import { bindMapTab } from './ui/map-tab.js';
 import { bindAlertsTab } from './ui/alerts-tab.js';
 import { bindDab } from './ui/dab.js';
 import { bindAir } from './ui/air.js';
+import { bindAirScan } from './ui/airscan.js';
 import { bindStrength } from './ui/strength.js';
 import { bindMarine } from './ui/marine.js';
 import { bindIss } from './ui/iss.js';
@@ -57,6 +59,7 @@ let spectrum = null;
 let sweeper = null;
 const scanner = new ChannelScanner();
 const marineScanner = new ChannelScanner(); // channel levels for the marifoon on the map tab
+const airScanner = new AirScanner(); // the aircraft scanner on the scanner tab
 const voicePlayer = new VoicePlayer();
 let ambe = null; // AMBE+2 voice decoder, loaded the first time it is needed
 let ambeLoading = null;
@@ -104,10 +107,7 @@ const air = {
   lastLoud: 0,
   lastHop: 0,
   onChange: null,
-  scanning: false, // going through the frequencies of an airfield
   listen: (f) => listenAir(f),
-  scan: (list) => scanAir(list),
-  skip: () => skipAir(),
   stop: () => stopAir(),
 };
 
@@ -148,9 +148,11 @@ function demoSignal() {
     talk(21, 6, 9, modulateFM(446_093_750, 2_500, 0.05, voice(680))), // PMR 8
     dmrDemo(446_031_250, 0.06, 11, 5), // PMR 3: a DMR446 portable (silent voice frames)
     // Airband: a tower and approach that talk now and then.
-    talk(9, 3, 0, modulateAM(119_225_000, 0.15, voice(520))), // Schiphol Toren
-    talk(11, 4, 5, modulateAM(119_050_000, 0.08, voice(610))), // Schiphol Approach
-    modulateAM(132_975_000, 0.1, voice(480)), // ATIS speaks all the time
+    talk(9, 3, 0, modulateAM(119_225_000, 0.15, speech(520))), // Schiphol Toren
+    talk(11, 4, 5, modulateAM(119_050_000, 0.08, speech(610))), // Schiphol Approach
+    talk(26, 6, 9, modulateAM(131_000_000, 0.08, speech(570))), // Eindhoven Toren
+    talk(21, 12, 3, modulateAM(128_800_000, 0.1, speech(450))), // in no list: for the aircraft scanner to discover
+    modulateAM(132_975_000, 0.1, speech(480)), // ATIS speaks all the time
     modulateAM(118_100_000, 0.2, tone(500, 0.5)),
     modulateAM(124_350_000, 0.08, tone(700, 0.5)),
     modulateAM(132_500_000, 0.12, tone(400, 0.5)),
@@ -214,6 +216,18 @@ function voice(hz) {
   return sum(tone(hz, 0.3), tone(hz * 1.5, 0.15), tone(hz * 0.5, 0.1));
 }
 
+/** Like voice(), but louder and softer with every syllable: the aircraft scanner only stops for speech. */
+function speech(hz) {
+  const v = voice(hz);
+  return (first, rate, center, I, Q) => {
+    v(first, rate, center, I, Q);
+    for (let i = 0; i < I.length; i++) {
+      const t = (first + i) / rate;
+      I[i] *= Math.max(0, Math.sin(2 * Math.PI * 3.7 * t)) * (Math.sin(2 * Math.PI * 0.63 * t) > -0.7 ? 1.4 : 0);
+    }
+  };
+}
+
 /** Only transmits `on` seconds out of every `period`, like someone pressing the talk button. */
 function talk(period, on, phase, gen) {
   return at(gen.hz, gen.width, (first, rate, center, I, Q) => {
@@ -269,7 +283,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(app.strength.meter, scanner, marineScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, sstv, dab, lrpt, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(app.strength.meter, scanner, marineScanner, airScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, sstv, dab, lrpt, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -397,7 +411,8 @@ function setStatus(text, isError = false) {
 function activity() {
   if (!radio?.isPlaying()) return null;
   if (job) return { text: JOBS[job].label, tab: JOBS[job].tab };
-  if (air.current) return { text: `Luchtvaart${air.scanning ? ' scan' : ''} · ${air.current.name}`, tab: 'map' };
+  if (flight.active) return { text: flight.label(), tab: 'scan' };
+  if (air.current) return { text: `Luchtvaart · ${air.current.name}`, tab: 'map' };
   if (marine.active) return { text: marineActivity(), tab: 'map' };
   if (scanning) return { text: `Scanner · ${currentPlan().label}`, tab: 'scan' };
   if (sweeping) return { text: 'Band sweep', tab: 'sweep' };
@@ -559,18 +574,18 @@ function onJobChange() {
 
 
 function endAir() {
+  endFlight();
   if (!air.current) return;
   air.current = null;
   air.talking = false;
-  air.scanning = false;
   air.onChange?.();
   updateNow();
 }
 
 async function listenAir(f) {
   if (air.hopping) return;
+  endFlight();
   endMarine();
-  air.scanning = false;
   if (sweeping) await stopSweepAndWait();
   if (scanning) await stopScan();
   if (job) await stopJob(true);
@@ -594,77 +609,14 @@ async function listenAir(f) {
   air.lastHop = Date.now();
   air.lastLoud = 0;
   applyMode('AM');
+  // The marifoon or aircraft scanner may have left another sample rate.
+  if (radio.getSampleRate() !== SAMPLE_RATE) await rxTune(f.hz, SAMPLE_RATE);
   await tune(f.hz);
   demodulator.setVolume(settings.volume / 100);
   setStatus(demo ? 'Demo: luchtvaartradio' : 'Ontvangen');
   air.onChange?.();
   updateNow();
 }
-
-// Airband scan: like the walkie-talkie scanner, but the tower frequencies are
-// too far apart for one view, so the dongle steps from one to the next. It
-// listens a moment on each; when the squelch opens it stays until the
-// conversation has been quiet for a few seconds.
-const AIR_DWELL = 500; // ms on a quiet channel
-const AIR_SETTLE = 300; // ms of audio after retuning that still belongs to the previous channel
-const AIR_HANG = 2500; // ms of silence before moving on
-const airScan = { list: [], index: 0, at: 0, busy: false, skipped: new Set() };
-
-async function scanAir(list) {
-  if (!list.length) return;
-  await listenAir(list[0]);
-  if (!air.current) return;
-  airScan.list = list;
-  airScan.index = 0;
-  airScan.at = Date.now();
-  airScan.skipped = new Set();
-  air.scanning = true;
-  air.onChange?.();
-  updateNow();
-}
-
-/** While scanning: leave this channel (and skip it for the rest of the scan). */
-function skipAir() {
-  if (!air.scanning || !air.current) return;
-  airScan.skipped.add(air.current.hz);
-  if (airScan.skipped.size >= airScan.list.length) airScan.skipped.clear();
-  airStep();
-}
-
-async function airStep() {
-  const n = airScan.list.length;
-  let i = airScan.index;
-  for (let k = 0; k < n; k++) {
-    i = (i + 1) % n;
-    if (!airScan.skipped.has(airScan.list[i].hz)) break;
-  }
-  airScan.index = i;
-  const f = airScan.list[i];
-  airScan.busy = true;
-  try {
-    air.current = f;
-    air.talking = false;
-    air.lastLoud = 0;
-    settings.frequency = f.hz;
-    $('freq').value = formatMHz(f.hz);
-    fullInfo();
-    await rxTune(f.hz);
-  } finally {
-    airScan.at = Date.now();
-    airScan.busy = false;
-  }
-  air.onChange?.();
-  updateNow();
-}
-
-setInterval(() => {
-  if (!air.scanning || !air.current || air.hopping || airScan.busy || !radio?.isPlaying()) return;
-  const now = Date.now();
-  if (air.lastLoud > airScan.at + AIR_SETTLE) {
-    if (now - air.lastLoud < AIR_HANG) return; // someone is talking: stay
-  } else if (now - airScan.at < AIR_DWELL) return;
-  airStep();
-}, 100);
 
 async function stopAir() {
   if (!air.current) return;
@@ -690,7 +642,6 @@ async function airHop() {
     adsb.stop();
     air.hopping = false;
     air.lastHop = Date.now();
-    airScan.at = Date.now();
     air.onChange?.();
   }
 }
@@ -698,14 +649,138 @@ async function airHop() {
 setInterval(() => {
   if (!air.current || air.hopping) return;
   const now = Date.now();
-  // While scanning, audio just after retuning still belongs to the previous channel.
-  const talking = now - air.lastLoud < 1500 && !(air.scanning && air.lastLoud <= airScan.at + AIR_SETTLE);
+  const talking = now - air.lastLoud < 1500;
   if (talking !== air.talking) {
     air.talking = talking;
     air.onChange?.();
   }
   if (settings.airHop !== false && radio?.isPlaying() && now - air.lastLoud > 4000 && now - air.lastHop > 25000) airHop();
 }, 500);
+
+// ---------- Aircraft scanner (scanner tab) ----------
+
+const flight = {
+  scanner: airScanner,
+  active: false,
+  retuning: false,
+  hopping: false, // looking at 1090 MHz for a moment
+  lastHop: 0,
+  prevMode: null,
+  onChange: null,
+  /** Text for the chip in the header. */
+  label() {
+    const c = airScanner.channel;
+    return c && (airScanner.talking || airScanner.pinned) ? `Vliegtuigen · ${c.name ?? 'onbekende frequentie'}` : 'Vliegtuigscanner';
+  },
+  start: () => startFlight(),
+  stop: () => stopFlight(),
+};
+const FLIGHT_HOP_EVERY = 25_000;
+const FLIGHT_HOP_MS = 2500;
+
+async function startFlight() {
+  if (flight.active) return true;
+  endAir();
+  endMarine();
+  if (sweeping) await stopSweepAndWait();
+  if (scanning) await stopScan();
+  if (job) await stopJob(true);
+  if (recorder.recording) recorder.stop();
+  let ok = false;
+  try {
+    ok = await ensureRadioForSweep();
+  } catch (err) {
+    setStatus(describeError(err), true);
+  }
+  if (!ok) {
+    setStatus(`${$('status').textContent} Geen dongle? Zet eerst de Demo aan op het tabblad Radio.`, true);
+    return false;
+  }
+  flight.prevMode = demodulator.getMode();
+  demodulator.setVolume(0);
+  demodulator.setFrequencyOffset(0);
+  await setRateAndFrequency(AIRSCAN_RATE, airScanner.freqs[0]?.hz ?? 125_000_000);
+  // The scanner decides when there is something to hear; the squelch stays open.
+  demodulator.setMode(modeParameters(getMode('AM')).setBandwidth(bandwidthFor('AM')).setSquelch(0).mode);
+  flight.lastHop = Date.now();
+  flight.active = true;
+  airScanner.begin();
+  setStatus(demo ? 'Demo-scan (geen hardware)' : 'Scannen');
+  flight.onChange?.();
+  updateNow();
+  return true;
+}
+
+/** Forget the scan and put the demodulator back (the radio may already have stopped). */
+function endFlight() {
+  if (!flight.active) return;
+  flight.active = false;
+  airScanner.stop();
+  if (demodulator) {
+    demodulator.setFrequencyOffset(0);
+    if (flight.prevMode) demodulator.setMode(flight.prevMode);
+    demodulator.setVolume(settings.volume / 100);
+  }
+  flight.onChange?.();
+  updateNow();
+}
+
+async function stopFlight() {
+  if (!flight.active) return;
+  endFlight();
+  if (radio?.isPlaying()) await radio.stop();
+}
+
+function applyFlightVolume() {
+  demodulator?.setVolume(airScanner.talking && !flight.hopping ? settings.volume / 100 : 0);
+}
+
+airScanner.onChange = () => {
+  if (!flight.active) return;
+  const c = airScanner.channel;
+  if (c) demodulator.setFrequencyOffset(c.hz - airScanner.center);
+  applyFlightVolume();
+  flight.onChange?.();
+  updateNow();
+};
+
+/** Between two conversations, look at 1090 MHz for a moment so the map stays up to date. */
+async function flightHop(back) {
+  flight.hopping = true;
+  applyFlightVolume();
+  flight.onChange?.();
+  airScanner.active = false; // nothing to measure until the next arrive()
+  try {
+    adsb.start();
+    await setRateAndFrequency(ADSB_RATE, ADSB_FREQ);
+    await new Promise((r) => setTimeout(r, FLIGHT_HOP_MS));
+    // Something else may have taken the dongle meanwhile.
+    if (flight.active && radio?.isPlaying()) await setRateAndFrequency(AIRSCAN_RATE, back);
+  } finally {
+    if (job !== 'adsb') adsb.stop();
+    flight.hopping = false;
+    flight.lastHop = Date.now();
+    flight.onChange?.();
+  }
+}
+
+setInterval(async () => {
+  if (!flight.active || flight.retuning || flight.hopping || restarting || !radio?.isPlaying()) return;
+  const block = airScanner.next();
+  if (!block) return;
+  flight.retuning = true;
+  try {
+    if (settings.airscan?.hop && airScanner.pinHz === null && Date.now() - flight.lastHop > FLIGHT_HOP_EVERY) await flightHop(block.center);
+    if (!flight.active) return;
+    demodulator.setVolume(0);
+    await radio.setFrequency(block.center);
+    if (flight.active) airScanner.arrive(block);
+  } catch (err) {
+    console.error(err);
+  } finally {
+    flight.retuning = false;
+  }
+}, 30);
 
 // Radiosondes: look through the band in three views until one is heard, then stay.
 const sondeHop = { index: 0, at: 0 };
@@ -939,6 +1014,7 @@ function setJobLabel(id, label) {
 
 const app = {
   air,
+  flight,
   marine,
   setJobLabel,
   dab,
@@ -972,7 +1048,7 @@ const app = {
 
 /** The station being received and the part of the band it takes up, or null. */
 function strengthStation() {
-  if (!radio?.isPlaying() || sweeping || scanning || finding || air.current || marine.active) return null;
+  if (!radio?.isPlaying() || sweeping || scanning || finding || air.current || flight.active || marine.active) return null;
   if (job === 'dab') return dab.sid === null ? null /* searching for ensembles */ : { hz: JOBS.dab.center, lo: -768_000, hi: 768_000, mode: 'DAB+', name: 'DAB+' };
   if (job) return null;
   const mode = settings.mode;
@@ -1043,7 +1119,7 @@ function toggleRecord() {
     recorder.stop();
     return;
   }
-  if (!radio?.isPlaying() || scanning || sweeping || job) return;
+  if (!radio?.isPlaying() || scanning || sweeping || flight.active || job) return;
   const name = (settings.mode === 'WBFM' && rdsName()) || `${formatMHz(settings.frequency)} MHz`;
   recorder.start({ label: name, frequency: settings.frequency, mode: settings.mode, source: 'radio' }, settings.mode === 'WBFM' ? 48000 : 16000);
 }
@@ -1051,7 +1127,7 @@ function toggleRecord() {
 function updateRecordUi() {
   const rec = recorder.recording && recorder.active.meta.source === 'radio';
   const btn = $('record');
-  btn.disabled = !rec && !(radio?.isPlaying() && !scanning && !sweeping && !job);
+  btn.disabled = !rec && !(radio?.isPlaying() && !scanning && !sweeping && !flight.active && !job);
   btn.classList.toggle('on', rec);
   btn.title = rec ? 'Stop opname' : 'Opnemen wat je hoort';
   const t = Math.floor(recorder.elapsed());
@@ -1264,6 +1340,12 @@ async function tune(hz) {
     resetRds();
   }
   updateNow();
+  if (flight.active) {
+    // Tuning on the Radio tab ends the aircraft scan: back to the normal receiver.
+    endFlight();
+    if (radio?.isPlaying()) await rxTune(hz, SAMPLE_RATE);
+    return;
+  }
   if (marine.active && !marine.hopping) {
     // Tuning on the Radio tab ends the marifoon: back to the normal receiver.
     endMarine();
@@ -1522,6 +1604,7 @@ async function sweepAction() {
         if (scanning) await restartScan();
         else await startScan();
       }
+      app.showRadioScan?.();
       showTab('scan');
     } else if (a.kind === 'air') {
       const hz = snapNear(selectedHz, 25_000 / 3, 1500);
@@ -2237,6 +2320,7 @@ async function findStations() {
     findAbort = true;
     return;
   }
+  endAir();
   endMarine();
   if (sweeping) await stopSweepAndWait();
   if (scanning) await stopScan();
@@ -2519,6 +2603,7 @@ function bindUi() {
     $('scanVolumeOut').textContent = `${settings.volume}%`;
     // Stay quiet while sweeping, or while the scanner has nothing to play.
     if (scanning) applyScanVolume();
+    else if (flight.active) applyFlightVolume();
     else if (!sweeping && job !== 'dab') demodulator?.setVolume(settings.volume / 100);
     dab.player.setVolume(settings.volume / 100);
     saveSettings(settings);
@@ -2641,6 +2726,7 @@ bindMapTab(app);
 bindAlertsTab(app);
 bindDab(app);
 bindAir(app);
+bindAirScan(app);
 bindMarine(app);
 bindAcars(app);
 bindWeather(app);
