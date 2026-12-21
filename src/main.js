@@ -1,4 +1,4 @@
-import { rds, PTY_NAMES, stationGroups, rdsSignal } from './rds.js';
+import { mergeRt, similarRt, rds, PTY_NAMES, stationGroups, rdsSignal } from './rds.js';
 import { Demodulator } from '@jtarrio/signals/demod/demodulator.js';
 import { AudioPlayer } from '@jtarrio/signals/players/audioplayer.js';
 import { getMode, modeParameters } from '@jtarrio/signals/demod/modes.js';
@@ -992,7 +992,9 @@ function scanRecord() {
 
 // What each station sent last time, so its name shows right away after tuning
 // (and after a new search) instead of disappearing until RDS comes in again.
-const RDS_CACHE_KEY = 'pocketsdr.rdsCache';
+// New key: the first version could file a name under the wrong frequency.
+const RDS_CACHE_KEY = 'pocketsdr.rds';
+localStorage.removeItem('pocketsdr.rdsCache');
 const rdsCache = (() => {
   try {
     return JSON.parse(localStorage.getItem(RDS_CACHE_KEY) ?? '{}');
@@ -1001,11 +1003,12 @@ const rdsCache = (() => {
   }
 })();
 function rememberRds(hz, st) {
-  const ps = st.ps.trim();
+  // The name sent most often, not whichever scrolling word came last.
+  const ps = stationPs(rds.psAll) || st.ps.trim();
   if (!hz || !ps) return;
   const old = rdsCache[hz];
   // Messages from earlier visits stay, behind the ones heard now.
-  const rtList = [...st.rtList, ...(old?.rtList ?? []).filter((t) => !st.rtList.includes(t))].slice(0, 5);
+  const rtList = mergeRt(st.rtList, old?.rtList ?? []);
   const rt = st.rtList[0] || old?.rt || '';
   if (old && old.ps === ps && old.pty === st.pty && old.pi === st.pi && old.rt === rt && (old.rtList ?? []).join('\n') === rtList.join('\n')) return;
   rdsCache[hz] = { ps, pty: st.pty, pi: st.pi, rt, rtList, t: Date.now() };
@@ -1031,10 +1034,11 @@ function updateRds() {
   const live = rds.state;
   const cached = rdsCache[rds.tunedTo];
   // Until the station's own name is complete, show what it sent last time.
-  const useCache = !!cached && rds.psComplete < 1;
+  // A different PI means another station (e.g. a wrong earlier name): then don't show it.
+  const useCache = !!cached && rds.psComplete < 1 && (live.pi === null || cached.pi === null || live.pi === cached.pi);
   // Radiotext: the newest complete message; until one has come in, the one from last time.
   const rt = live.rtList[0] || cached?.rt || live.rt;
-  const rtList = [...live.rtList, ...(cached?.rtList ?? []).filter((t) => !live.rtList.includes(t))].slice(0, 5);
+  const rtList = mergeRt(live.rtList, cached?.rtList ?? []);
   const st = { ...live, rt, ...(useCache ? { ps: cached.ps.padEnd(8), pty: live.pty ?? cached.pty, pi: live.pi ?? cached.pi } : {}) };
   const on = settings.mode === 'WBFM' && !scanning && !sweeping && !job && radio?.isPlaying();
   const has = on && (st.ps.trim() || st.rt);
@@ -1046,7 +1050,7 @@ function updateRds() {
   $('rdsRt').textContent = st.rt;
   // Stations alternate several messages (song, traffic, website): the earlier ones stay below.
   const hist = $('rdsHist');
-  hist.replaceChildren(...rtList.filter((t) => t !== st.rt).slice(0, 3).map((t) => Object.assign(document.createElement('div'), { textContent: t })));
+  hist.replaceChildren(...rtList.filter((t) => !similarRt(t, st.rt)).slice(0, 3).map((t) => Object.assign(document.createElement('div'), { textContent: t })));
   hist.hidden = !hist.childElementCount;
   const meta = [];
   if (st.pty) meta.push(PTY_NAMES[st.pty]);
@@ -1985,12 +1989,15 @@ const RDS_MIN_SNR = 15;
 // Samples still in flight from the previous frequency must not reach the decoder.
 const RDS_SETTLE_MS = 120;
 // No RDS sync this long after tuning: the station sends no RDS (or too weak).
-const RDS_NONE_MS = 1200;
+const RDS_NONE_MS = 2500; // 1.2 s was too short for real stations: many came out nameless
 // Never wait longer than this for a full name; a partial name is kept.
-const RDS_MAX_MS = 3000;
+const RDS_MAX_MS = 5000;
 
 /** Listens to a station briefly to read its name from RDS. */
 async function readStationName(hz) {
+  // Reset before changing tunedTo: otherwise the previous station's complete
+  // name was briefly filed under this frequency (TUKKERFM showed on 90,3 too).
+  rds.reset();
   rds.tunedTo = hz;
   await radio.setFrequency(hz);
   await new Promise((r) => setTimeout(r, RDS_SETTLE_MS));
@@ -1999,12 +2006,29 @@ async function readStationName(hz) {
   while (!findAbort) {
     await new Promise((r) => setTimeout(r, 50));
     const t = performance.now() - t0;
-    if (rds.psComplete >= 1) break; // all four parts of the name came from this station
+    // Done when the same whole name came twice: a station that scrolls text
+    // through its name (VOOR, DE, BESTE...) then isn't named after one word.
+    const all = rds.psAll;
+    if (all.length >= 2 && all.at(-1) === all.at(-2)) break;
     if (t > RDS_NONE_MS && rds.state.groups === 0) break;
     if (t > RDS_MAX_MS) break;
   }
   const st = rds.state;
-  return { ps: st.ps.trim(), rt: st.rt, pty: st.pty, pi: st.pi };
+  // Only a whole name counts: half a name ("ic" of Qmusic) is worse than none.
+  return { ps: stationPs(rds.psAll), rt: st.rt, pty: st.pty, pi: st.pi };
+}
+
+/**
+ * The station name from the whole names it sent: the one that came most
+ * often (the fixed name between scrolling words), else the first.
+ */
+function stationPs(all) {
+  const count = new Map();
+  for (const p of all) count.set(p, (count.get(p) ?? 0) + 1);
+  let best = '';
+  let n = 0;
+  for (const [p, k] of count) if (k > n) [best, n] = [p, k];
+  return best.trim();
 }
 
 async function findStations() {
@@ -2048,7 +2072,10 @@ async function findStations() {
     // Names from earlier searches or listening show straight away; a fresh read replaces them.
     found = stations.map((c) => {
       const k = rdsCache[c.hz];
-      return { ...c, ps: k?.ps ?? '', pty: k?.pty ?? null, pi: k?.pi ?? null, cached: !!k, pending: c.snr >= RDS_MIN_SNR };
+      // Else the name of a saved station on that frequency.
+      const preset = presets.find((p) => p.frequency === c.hz && p.mode === 'WBFM' && !/MHz$/.test(p.name));
+      const ps = k?.ps ?? preset?.name ?? '';
+      return { ...c, ps, pty: k?.pty ?? null, pi: k?.pi ?? null, cached: !!ps, pending: c.snr >= RDS_MIN_SNR };
     });
     // Step 2: only the strong ones get their name read, strongest first.
     const strong = found.filter((f) => f.pending).sort((a, b) => b.snr - a.snr);
@@ -2057,6 +2084,8 @@ async function findStations() {
       updateFoundUi(`${stations.length} frequenties gevonden. Naam ${i + 1} van ${strong.length}: ${formatMHz(f.hz).replace('.', ',')} MHz…`, 40 + (60 * i) / strong.length);
       const info = await readStationName(f.hz);
       // Keep the earlier name when this read came up empty (weak moment, slow RDS).
+      // A half-read name doesn't replace a known whole one; another PI does throw it away.
+      if (f.ps && info.pi !== null && f.pi !== null && info.pi !== f.pi) Object.assign(f, { ps: '', cached: false });
       if (info.ps) Object.assign(f, info, { cached: false });
       f.pending = false;
       if (rds.psComplete >= 1) rememberRds(f.hz, rds.state);

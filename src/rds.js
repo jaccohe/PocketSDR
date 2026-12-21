@@ -58,6 +58,26 @@ function emptyState() {
   };
 }
 
+/**
+ * Two radiotexts are the same message when they differ in only a few
+ * characters (a bad reception moment, or the station fixing a typo).
+ */
+export function similarRt(a, b) {
+  if (a === b) return true;
+  const n = Math.max(a.length, b.length);
+  if (!n || Math.abs(a.length - b.length) > n * 0.3) return false;
+  let same = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] === b[i]) same++;
+  return same >= n * 0.7;
+}
+
+/** `first` then `rest`, newest first, without messages that are (nearly) the same; at most 5. */
+export function mergeRt(first, rest) {
+  const out = [];
+  for (const t of [...first, ...rest]) if (t && !out.some((o) => similarRt(o, t))) out.push(t);
+  return out.slice(0, 5);
+}
+
 export class RdsDecoder {
   constructor() {
     this.onUpdate = null; // (state) => void
@@ -70,7 +90,9 @@ export class RdsDecoder {
     this.psBuf = Array(8).fill(' ');
     this.psSeen = 0;
     this.psComplete = 0;
+    this.psAll = []; // every complete name, in order: stations with a scrolling name send several
     this.rtBuf = Array(64).fill(' ');
+    this.rtCand = Array(16).fill(null); // per segment: last received value not yet confirmed
     this.rtSeen = 0;
     this.rtAb = -1;
     this.reg = 0;
@@ -299,6 +321,7 @@ export class RdsDecoder {
         if (this.psSeen === 15) {
           this.set('ps', this.psBuf.join(''));
           this.psComplete = (this.psComplete ?? 0) + 1;
+          this.psAll.push(this.psBuf.join(''));
           this.psSeen = 0;
         } else if (!st.ps) {
           this.set('ps', this.psBuf.join(''));
@@ -313,16 +336,29 @@ export class RdsDecoder {
         if (this.rtAb !== -1) this.rtBuf.fill(' ');
         this.rtAb = ab;
         this.rtSeen = 0;
+        this.rtCand.fill(null);
       }
       const seg = b & 15;
-      const chars = versionB ? [d] : [c, d];
+      const words = versionB ? [d] : [c, d];
       const n = versionB ? 2 : 4;
-      chars.forEach((w, k) => {
-        if (w === null || w === undefined) return;
-        this.rtBuf[seg * n + k * 2] = String.fromCharCode(w >> 8);
-        this.rtBuf[seg * n + k * 2 + 1] = String.fromCharCode(w & 0xff);
-      });
-      this.rtSeen |= 1 << seg;
+      // A segment only counts once it came in twice the same: one bad group
+      // (or a station rewriting its text without flipping A/B) then can't
+      // turn into a separate, garbled message.
+      if (words.every((w) => w !== null && w !== undefined)) {
+        const val = words.map((w) => String.fromCharCode(w >> 8, w & 0xff)).join('');
+        if (this.rtCand[seg] !== val) {
+          this.rtCand[seg] = val;
+        } else {
+          const old = this.rtBuf.slice(seg * n, seg * n + n).join('');
+          if (old !== val) {
+            for (let i = 0; i < n; i++) this.rtBuf[seg * n + i] = val[i];
+            // The text changed: the other segments must be confirmed again
+            // before this counts as one complete message.
+            if (this.rtSeen & (1 << seg)) this.rtSeen = 0;
+          }
+          this.rtSeen |= 1 << seg;
+        }
+      }
       const len = versionB ? 32 : 64;
       let text = '';
       let end = len; // index of the end-of-message mark, if seen
@@ -342,7 +378,7 @@ export class RdsDecoder {
       if (complete && text) {
         this.set('rt', text);
         const list = this.state.rtList;
-        if (list[0] !== text) this.set('rtList', [text, ...list.filter((t) => t !== text)].slice(0, 5));
+        if (list[0] !== text) this.set('rtList', mergeRt([text], list));
       } else if (!this.state.rtList.length) {
         this.set('rt', text); // nothing complete yet: show what has come in so far
       }
