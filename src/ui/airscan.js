@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 const DEMO_HOME = { lat: 52.0907, lon: 5.1214, name: 'Utrecht (demo)' };
 const MOVED_KM = 5; // rebuild the list after travelling this far
 const UNKNOWN_KM = 150; // a frequency you discovered is shown this far around
+const LOW_GAIN = 25; // dB, when a strong transmitter overloads the dongle
 const OPEN_FIELDS = 3; // the nearest airfields start unfolded
 
 const HTML = `
@@ -33,6 +34,10 @@ const HTML = `
   </section>
   <div id="fsKinds" class="chips fs-kinds" role="group" aria-label="Soorten frequenties"></div>
   <p id="fsCount" class="hint fs-count"></p>
+  <div id="fsStrong" class="fs-strong" hidden>
+    <p id="fsStrongText"></p>
+    <button id="fsStrongBtn" class="secondary small"></button>
+  </div>
   <div id="fsList"></div>
   <details class="ism-sec info">
     <summary><span>⚙️ Instellingen en uitleg</span></summary>
@@ -178,11 +183,11 @@ export function bindAirScan(app) {
     for (const u of unknowns()) {
       if (have.has(u.hz) || (pos && u.lat !== undefined && distanceKm(pos, u) > UNKNOWN_KM)) continue;
       // Looked up from where it was heard, not from where you are now.
-      const guess = u.name ? null : guessName(airports, u.hz, u.lat !== undefined ? u : pos, u.steady);
+      const guess = u.name ? null : guessName(airports, u.hz, u.lat !== undefined ? u : pos, u.steady, u.copy);
       list.push({
         hz: u.hz,
         ch: channelText(u.hz),
-        kind: u.steady ? 'atis' : 'unknown',
+        kind: u.copy ? 'copy' : u.steady ? 'atis' : 'unknown',
         name: u.name || guess.name,
         note: guess?.note ?? '',
         place: 'Zelf ontdekt',
@@ -202,6 +207,7 @@ export function bindAirScan(app) {
       f.on = isOn(f);
     }
     apply();
+    renderStrong();
     renderList();
     renderKinds();
     render();
@@ -275,6 +281,7 @@ export function bindAirScan(app) {
     u.name = name.trim();
     if ($('fsSteady').checked !== !!u.steady) {
       setSteady(u, $('fsSteady').checked);
+      delete u.copy;
       u.fixed = true; // you know better than the measurement
     }
     app.save();
@@ -312,6 +319,27 @@ export function bindAirScan(app) {
     app.save();
     build();
   };
+  // Is a discovered frequency a copy of a strong transmitter? A conversation is
+  // checked right away, while it lasts; something that always transmits in a quiet moment.
+  const tried = new Map(); // hz -> attempts this session
+  flight.pickProbe = (idle) => {
+    const want = (u) => u.copy === undefined && !u.fixed && (tried.get(u.hz) ?? 0) < 3;
+    const u = idle
+      ? unknowns().find((x) => x.steady && want(x))
+      : scanner.talking && unknowns().find((x) => x.hz === scanner.channel.hz && want(x));
+    if (!u) return null;
+    tried.set(u.hz, (tried.get(u.hz) ?? 0) + 1);
+    return u.hz;
+  };
+  flight.onProbe = (hz, copy) => {
+    const u = unknowns().find((x) => x.hz === hz);
+    if (!u || copy === null) return;
+    u.copy = copy;
+    if (copy) delete p.on[hz];
+    app.save();
+    build();
+  };
+
   let entry = null; // the conversation going on
   scanner.onVoice = (c) => {
     heard()[c.hz] = Date.now();
@@ -508,6 +536,18 @@ export function bindAirScan(app) {
       : position() ? 'Hier zijn geen frequenties bekend. Vergroot de straal, of laat de scanner zelf zoeken.' : '';
   }
 
+  /** A transmitter close by overloads the dongle: offer less gain, for this scanner only. */
+  function renderStrong() {
+    const n = unknowns().filter((u) => u.copy && list.some((f) => f.hz === u.hz)).length;
+    const low = Number.isFinite(p.gain);
+    // Already set lower by hand: nothing to gain here.
+    $('fsStrong').hidden = !low && (!n || (!s.autoGain && s.gain <= LOW_GAIN));
+    $('fsStrongText').textContent = low
+      ? `De versterking staat in deze scanner op ${p.gain} dB, tegen kopieën van sterke zenders.`
+      : `Een sterke zender dichtbij overbelast de dongle en duikt op ${n} andere ${n === 1 ? 'frequentie' : 'frequenties'} op. Minder versterking helpt, maar verre vliegtuigen worden dan zwakker.`;
+    $('fsStrongBtn').textContent = low ? 'Weer normaal' : 'Versterking verlagen';
+  }
+
   function makeRow(f) {
     const row = el('li', 'fs-row');
     row.classList.toggle('off', !f.on);
@@ -556,7 +596,7 @@ export function bindAirScan(app) {
       groups.get(key).items.push(f);
     };
     for (const f of list) if (f.fav) put('fav', '⭐ Favorieten', '', f, true);
-    for (const f of list) if (!f.fav && f.mine) put('unknown', '❓ Zelf ontdekt', '', f, true);
+    for (const f of list) if (!f.fav && f.mine && f.kind !== 'copy') put('unknown', '❓ Zelf ontdekt', '', f, true);
     let n = 0;
     const wide = [];
     for (const f of list) {
@@ -567,6 +607,7 @@ export function bindAirScan(app) {
         put(f.field, f.place, `${km(f.km)} ${f.bearing}`, f, n <= OPEN_FIELDS);
       }
     }
+    for (const f of list) if (!f.fav && f.kind === 'copy') put('copy', '👻 Kopieën', 'van sterke zenders', f, false);
     for (const f of wide) put('wide', '📡 Hele gebied', '', f, false);
     box.replaceChildren(
       ...[...groups.values()].map((g) => {
@@ -636,6 +677,13 @@ export function bindAirScan(app) {
     render();
   }
 
+  $('fsStrongBtn').addEventListener('click', () => {
+    if (Number.isFinite(p.gain)) delete p.gain;
+    else p.gain = LOW_GAIN;
+    app.save();
+    if (flight.active) flight.applyGain();
+    renderStrong();
+  });
   $('fsNameClose').addEventListener('click', () => $('fsNameDialog').close());
   $('fsNameForm').addEventListener('submit', (e) => {
     e.preventDefault();
