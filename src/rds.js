@@ -73,6 +73,8 @@ function liveRt() {
     n: 4, // characters per piece (2 for version B groups)
     chars: Array(64).fill(' '),
     state: Array(16).fill(0), // per piece: 0 not received, 1 left over from the previous message, 2 new
+    gen: 0, // counts the messages seen in this buffer
+    genOf: Array(16).fill(-1), // per piece: the message it was received for
     end: -1, // end-of-message mark in the new message, if received
     endOld: -1,
     at: 0,
@@ -88,14 +90,35 @@ export function liveRtPieces(L) {
   const end = L.end >= 0 ? L.end : L.state.some((v) => v === 1) && L.endOld >= 0 ? L.endOld : 16 * L.n;
   // Without an end mark: stop after the last piece that came in.
   const last = L.end >= 0 || L.endOld >= 0 ? Math.ceil(end / L.n) : L.state.findLastIndex((v) => v) + 1;
-  const out = [];
+  const chars = [];
+  const kinds = [];
   for (let seg = 0; seg < Math.min(16, last); seg++) {
     const from = seg * L.n;
     const to = Math.min(from + L.n, end);
     if (to <= from) break;
     const kind = ['missing', 'old', 'new'][L.state[seg]];
-    out.push([kind === 'missing' ? '·'.repeat(to - from) : L.chars.slice(from, to).join(''), kind]);
+    for (let i = from; i < to; i++) {
+      chars.push(kind === 'missing' ? '·' : L.chars[i]);
+      kinds.push(kind);
+    }
   }
+  // Some stations (Tukker FM) send a shorter text without an end mark and
+  // without clearing the rest: after a wide gap of spaces, what follows is
+  // left over from an earlier text. Show it as left over, behind a short gap.
+  const text = chars.join('');
+  const gap = text.search(/ {4,}\S/);
+  if (gap >= 0) {
+    const rest = gap + text.slice(gap).search(/\S/);
+    for (let i = rest; i < kinds.length; i++) if (kinds[i] === 'new') kinds[i] = 'old';
+    chars.splice(gap + 2, rest - gap - 2);
+    kinds.splice(gap + 2, rest - gap - 2);
+  }
+  // Runs of the same kind.
+  const out = [];
+  chars.forEach((ch, i) => {
+    if (out.length && out.at(-1)[1] === kinds[i]) out.at(-1)[0] += ch;
+    else out.push([ch, kinds[i]]);
+  });
   return out;
 }
 
@@ -499,7 +522,11 @@ export class RdsDecoder {
       const i = seg * n + k * 2 + j;
       return L.chars[i] !== (ch === 0x0d ? '\r' : rdsChar(ch));
     }));
-    if (changed && L.state[seg]) {
+    // Pieces after the first changed one belong to the same new message: only
+    // a piece that already came in for the current message and now differs
+    // starts yet another one.
+    if (changed && L.state[seg] && L.genOf[seg] === L.gen) {
+      L.gen++;
       L.state = L.state.map((v) => (v ? 1 : 0));
       L.endOld = L.end >= 0 ? L.end : L.endOld;
       L.end = -1;
@@ -512,7 +539,10 @@ export class RdsDecoder {
         else if (L.end === i) L.end = -1;
       }
     });
-    if (words.every((w) => w !== null && w !== undefined)) L.state[seg] = 2; // half a piece stays to-do
+    if (words.every((w) => w !== null && w !== undefined)) {
+      L.state[seg] = 2;
+      L.genOf[seg] = L.gen;
+    } // half a piece stays to-do
     L.at = Date.now();
     this.state.rtFlag = ab;
     this.changed = true;

@@ -26,6 +26,20 @@ for (const x of g) d.handleGroup(...x);
 console.log('A daarna:', line(d.rtLive[0]));
 ok &&= line(d.rtLive[0]) === C && line(d.rtLive[1]) === B;
 
+// A station that writes a shorter text over a longer one without an end mark:
+// the left-over tail after a wide gap shows as left over.
+{
+  const e = new RdsDecoder();
+  const send = (t) => {
+    const g = stationGroups(0x8457, 'TUKKERFM', t.padEnd(64)).filter((x) => x[1] >> 12 === 2);
+    for (const x of g.slice(0, 16)) e.handleGroup(...x);
+  };
+  send('Nu: Golden Earring - Radar Love                       ga met MIJ');
+  send('CARLI & JOHN - BEWAAR JE KUSSEN                       ga met MIJ');
+  console.log('Tukker:', line(e.rtLive[0]));
+  ok &&= line(e.rtLive[0]) === 'CARLI & JOHN - BEWAAR JE KUSSEN  [old:ga met MIJ]';
+}
+
 // RT+: artist and title out of the radiotext.
 {
   const e = new RdsDecoder();
