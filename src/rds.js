@@ -55,6 +55,9 @@ function emptyState() {
     rtList: [], // the last few different complete messages, newest first
     rtFlag: null, // 0 (A) or 1 (B): the message the station is sending now
     song: null, // from RT+: { artist, title, running } of what's playing, or null
+    rtShown: [], // up to two whole radiotext messages: { text, flag, at }
+    rtSending: null, // index in rtShown of the message being sent now
+    rtProgress: null, // 0..1 while a new message is coming in, else null
     pty: null,
     tp: false,
     ta: false,
@@ -75,6 +78,8 @@ function liveRt() {
     state: Array(16).fill(0), // per piece: 0 not received, 1 left over from the previous message, 2 new
     votes: Array.from({ length: 16 }, () => new Map()), // per piece: score per text received
     cur: Array(16).fill(null), // per piece: the text shown
+    lastSeg: -1, // the piece received last
+    wrapped: false, // the station started over at the first piece since this message began
     gen: 0, // counts the messages seen in this buffer
     genOf: Array(16).fill(-1), // per piece: the message it was received for
     end: -1, // end-of-message mark in the new message, if received
@@ -510,6 +515,58 @@ export class RdsDecoder {
     }
   }
 
+  /**
+   * Is the message in this buffer whole? Up to its end mark, or (without
+   * one) up to the last piece once the station started over at the first.
+   * A whole message goes into rtShown; until then the previous whole one
+   * stays on screen and rtProgress says how far the new one is.
+   */
+  checkRtComplete(L, ab) {
+    const fresh = (seg) => L.state[seg] === 2 && L.genOf[seg] === L.gen;
+    let last;
+    if (L.end >= 0) last = Math.floor(L.end / L.n);
+    else if (L.wrapped || fresh(15)) last = L.state.findLastIndex((v, i) => fresh(i));
+    else last = -1;
+    let have = 0;
+    const want = last >= 0 ? last + 1 : Math.max(1, L.state.findLastIndex((v, i) => fresh(i)) + 2);
+    for (let i = 0; i < want && i < 16; i++) if (fresh(i)) have++;
+    if (last < 0 || have < last + 1) {
+      const p = Math.min(0.95, have / want);
+      if (this.state.rtProgress !== p) this.set('rtProgress', p);
+      return;
+    }
+    let text = L.chars.slice(0, Math.min(L.end >= 0 ? L.end : 64, (last + 1) * L.n)).join('');
+    const gap = text.search(/ {4,}\S/);
+    if (gap >= 0) text = text.slice(0, gap); // left over from an earlier, longer text
+    text = text.replace(/\s+/g, ' ').trim();
+    if (this.state.rtProgress !== null) this.set('rtProgress', null);
+    if (text) this.showRt(text, ab);
+  }
+
+  /** Two slots: a message already there is updated, a new one replaces the older slot. */
+  showRt(text, flag) {
+    const shown = this.state.rtShown.map((x) => ({ ...x }));
+    const now = Date.now();
+    let i = shown.findIndex((x) => x.text === text);
+    if (i < 0) i = shown.findIndex((x) => similarRt(x.text, text));
+    if (i < 0) {
+      if (shown.length < 2) i = shown.push({ text, flag, at: now }) - 1;
+      // A station that flips A/B: the new text replaces the line of its own
+      // flag. One that never flips: the older of the two lines.
+      else if (shown[0].flag !== shown[1].flag) i = shown[0].flag === flag ? 0 : 1;
+      else i = shown[0].at <= shown[1].at ? 0 : 1;
+    }
+    if (shown[i].text === text && shown[i].flag === flag && this.state.rtSending === i) {
+      shown[i].at = now;
+      this.state.rtShown = shown;
+      return;
+    }
+    shown[i] = { text, flag, at: now };
+    this.state.rtShown = shown;
+    this.state.rtSending = i;
+    this.changed = true;
+  }
+
   /** Puts a radiotext piece straight into the live buffer of its flag. */
   liveRtGroup(ab, seg, words, versionB) {
     const L = this.rtLive[ab];
@@ -536,6 +593,8 @@ export class RdsDecoder {
     const changed = L.cur[seg] !== null && L.cur[seg] !== best;
     if (changed && L.state[seg] && L.genOf[seg] === L.gen) {
       L.gen++;
+      L.wrapped = false;
+      L.lastSeg = -1;
       L.state = L.state.map((v) => (v ? 1 : 0));
       L.endOld = L.end >= 0 ? L.end : L.endOld;
       L.end = -1;
@@ -553,6 +612,9 @@ export class RdsDecoder {
     });
     L.state[seg] = 2;
     L.genOf[seg] = L.gen;
+    if (seg < L.lastSeg) L.wrapped = true;
+    L.lastSeg = seg;
+    this.checkRtComplete(L, ab);
     L.at = Date.now();
     this.state.rtFlag = ab;
     this.changed = true;

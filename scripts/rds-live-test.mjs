@@ -59,6 +59,26 @@ ok &&= line(d.rtLive[0]) === C && line(d.rtLive[1]) === B;
   ok &&= bad === 0;
 }
 
+// Whole sentences only: rtShown never holds half a text.
+{
+  const e = new RdsDecoder();
+  const texts = new Set(['Nu: Golden Earring - Radar Love', 'Verkeer: A1 Hengelo-Oldenzaal 2 km', 'Nu: Doe Maar - Smoorverliefd']);
+  let half = 0;
+  const feed = (gs) => { for (const g of gs) { e.handleGroup(...g); for (const x of e.state.rtShown) if (!texts.has(x.text)) half++; } };
+  for (let r = 0; r < 2; r++) feed([...rt('Nu: Golden Earring - Radar Love', 0), ...rt('Verkeer: A1 Hengelo-Oldenzaal 2 km', 1)]);
+  console.log('A/B:', e.state.rtShown.map((x) => x.text), 'nu:', e.state.rtSending);
+  ok &&= e.state.rtShown.length === 2;
+  feed([...rt('Nu: Doe Maar - Smoorverliefd', 0), ...rt('Nu: Doe Maar - Smoorverliefd', 0)]);
+  console.log('na wissel A:', e.state.rtShown.map((x) => x.text), 'halve zinnen:', half);
+  ok &&= half === 0 && e.state.rtShown.some((x) => x.text === 'Nu: Doe Maar - Smoorverliefd') && e.state.rtShown.some((x) => x.text.startsWith('Verkeer'));
+  // No A/B flips (Tukker FM): the current and the previous text.
+  const f = new RdsDecoder();
+  const send = (t) => { for (const x of stationGroups(1, 'X', t.padEnd(64)).filter((x) => x[1] >> 12 === 2).slice(0, 16)) f.handleGroup(...x); };
+  for (const t of ['EERSTE ZIN', 'EERSTE ZIN', 'TWEEDE ZIN', 'TWEEDE ZIN', 'TWEEDE ZIN']) send(t);
+  console.log('zonder A/B:', f.state.rtShown.map((x) => x.text));
+  ok &&= f.state.rtShown.map((x) => x.text).sort().join('|') === 'EERSTE ZIN|TWEEDE ZIN';
+}
+
 // RT+: artist and title out of the radiotext.
 {
   const e = new RdsDecoder();
