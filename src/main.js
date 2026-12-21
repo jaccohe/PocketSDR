@@ -1,4 +1,4 @@
-import { mergeRt, similarRt, rds, PTY_NAMES, stationGroups, rdsSignal } from './rds.js';
+import { liveRtPieces, mergeRt, rds, PTY_NAMES, stationGroups, rdsSignal } from './rds.js';
 import { Demodulator } from '@jtarrio/signals/demod/demodulator.js';
 import { AudioPlayer } from '@jtarrio/signals/players/audioplayer.js';
 import { getMode, modeParameters } from '@jtarrio/signals/demod/modes.js';
@@ -1041,17 +1041,13 @@ function updateRds() {
   const rtList = mergeRt(live.rtList, cached?.rtList ?? []);
   const st = { ...live, rt, ...(useCache ? { ps: cached.ps.padEnd(8), pty: live.pty ?? cached.pty, pi: live.pi ?? cached.pi } : {}) };
   const on = settings.mode === 'WBFM' && !scanning && !sweeping && !job && radio?.isPlaying();
-  const has = on && (st.ps.trim() || st.rt);
+  const has = on && (st.ps.trim() || st.rt || rds.rtLive.some((L) => L.state.some((v) => v)));
   $('rdsBadge').classList.toggle('off', !(on && live.groups > 0));
   $('rdsBox').hidden = !has;
   if (!has) return;
   $('rdsBox').classList.toggle('cached', useCache);
   $('rdsPs').textContent = st.ps;
-  $('rdsRt').textContent = st.rt;
-  // Stations alternate several messages (song, traffic, website): the earlier ones stay below.
-  const hist = $('rdsHist');
-  hist.replaceChildren(...rtList.filter((t) => !similarRt(t, st.rt)).slice(0, 3).map((t) => Object.assign(document.createElement('div'), { textContent: t })));
-  hist.hidden = !hist.childElementCount;
+  renderRadiotext(cached);
   const meta = [];
   if (st.pty) meta.push(PTY_NAMES[st.pty]);
   if (st.pi !== null) meta.push(`PI ${st.pi.toString(16).toUpperCase().padStart(4, '0')}`);
@@ -1060,6 +1056,33 @@ function updateRds() {
   $('rdsMeta').textContent = meta.join(' · ');
   updateNow();
 }
+/**
+ * Radiotext as the station sends it: one line for message A and one for B,
+ * piece by piece. New pieces are bright, pieces left over from the previous
+ * message dim, pieces still to come dots. The line being sent now stands out.
+ */
+function renderRadiotext(cached) {
+  const box = $('rdsRt');
+  const lines = [0, 1].map((ab) => ({ ab, pieces: liveRtPieces(rds.rtLive[ab]) })).filter((l) => l.pieces.length);
+  if (!lines.length && cached?.rt) {
+    // Nothing received yet on this station: what it sent last time.
+    lines.push({ ab: null, pieces: [[cached.rt, 'old']] });
+  }
+  box.replaceChildren(
+    ...lines.map(({ ab, pieces }) => {
+      const row = document.createElement('div');
+      row.className = 'rt-line';
+      row.classList.toggle('sending', ab !== null && ab === rds.state.rtFlag);
+      if (ab !== null) row.append(Object.assign(document.createElement('span'), { className: 'rt-flag', textContent: ab ? 'B' : 'A' }));
+      const text = document.createElement('span');
+      text.className = 'rt-text';
+      for (const [t, kind] of pieces) text.append(Object.assign(document.createElement('span'), { className: kind, textContent: t }));
+      row.append(text);
+      return row;
+    }),
+  );
+}
+
 function resetRds() {
   rds.reset();
   updateRds();

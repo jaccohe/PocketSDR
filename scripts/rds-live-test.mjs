@@ -1,0 +1,29 @@
+// Live radiotext: both flags stay in view; a whole, unchanged message is never reset.
+import { RdsDecoder, stationGroups, liveRtPieces } from '../src/rds.js';
+
+const rt = (t, flag) => stationGroups(0x8457, 'TUKKERFM', t).filter((g) => g[1] >> 12 === 2).map(([a, b, c, d]) => [a, flag ? b | 16 : b, c, d]);
+const line = (L) => liveRtPieces(L).map(([t, k]) => (k === 'new' ? t : `[${k}:${t}]`)).join('');
+const d = new RdsDecoder();
+const A = 'Nu: Golden Earring - Radar Love';
+const B = 'Verkeer: A1 Hengelo-Oldenzaal 2 km';
+let ok = true;
+for (let r = 0; r < 3; r++) {
+  for (const g of [...rt(A, 0), ...rt(B, 1)]) {
+    d.handleGroup(...g);
+    if (r > 0 && (line(d.rtLive[0]) !== A || line(d.rtLive[1]) !== B)) ok = false; // never flickers once whole
+  }
+}
+console.log('A:', line(d.rtLive[0]));
+console.log('B:', line(d.rtLive[1]));
+// A changes: the rest of A shows as left over until overwritten.
+const C = 'Nu: Doe Maar - Smoorverliefd';
+const g = rt(C, 0);
+d.handleGroup(...g[0]);
+d.handleGroup(...g[1]);
+console.log('A na 2 stukjes nieuw:', line(d.rtLive[0]));
+ok &&= line(d.rtLive[0]).startsWith('[old:Nu: ]Doe [old:');
+for (const x of g) d.handleGroup(...x);
+console.log('A daarna:', line(d.rtLive[0]));
+ok &&= line(d.rtLive[0]) === C && line(d.rtLive[1]) === B;
+console.log(ok ? 'LIVE OK' : 'LIVE FAILED');
+process.exit(ok ? 0 : 1);

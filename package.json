@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "test:digital": "node scripts/digital-selftest.mjs",
-    "test:rds": "node scripts/rds-selftest.mjs && node scripts/rds-rt-test.mjs && node scripts/rds-ps-test.mjs",
+    "test:rds": "node scripts/rds-selftest.mjs && node scripts/rds-rt-test.mjs && node scripts/rds-ps-test.mjs && node scripts/rds-live-test.mjs",
     "test:adsb": "node scripts/adsb-test.mjs",
     "test:ais": "node scripts/ais-test.mjs",
     "test:p2000": "node scripts/p2000-test.mjs",
