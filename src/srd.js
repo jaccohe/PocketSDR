@@ -42,7 +42,23 @@ export function meterMain(m) {
   return null;
 }
 
-const TAPO_HEX = /^332CA(D4C|CCD)/;
+const bitsOfHex = (h) => [...h].map((c) => parseInt(c, 16).toString(2).padStart(4, '0')).join('');
+/** Systems the app reads: how their messages start, and what to call one that is too weak to read. */
+const FAMILIAR = [
+  { system: 'tapo', hint: 'TP-Link Tapo (zwak)', starts: [bitsOfHex('332CAD4C'), bitsOfHex('332CACCD')], within: 6 },
+  { system: 'ramses', hint: 'Honeywell of Itho (zwak)', starts: [RAMSES_SYNC], within: 140 },
+];
+/** Which of those a row of bits belongs to; two wrong bits in the start are fine. */
+export function familiar(bits) {
+  return FAMILIAR.find((f) => f.starts.some((s) => {
+    for (let at = 0; at <= f.within && at + s.length <= bits.length; at++) {
+      let wrong = 0;
+      for (let i = 0; i < s.length && wrong < 3; i++) if (s[i] !== bits[at + i]) wrong++;
+      if (wrong < 3) return true;
+    }
+    return false;
+  }));
+}
 const bitText = (bits) => bits.join('');
 const hexText = (bits) => [...bytesOf(bits)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 
@@ -177,15 +193,14 @@ export class SrdReceiver extends IsmReceiver {
     const heating = this.ramses.burst(b, (id) => this.homeIds('ramses').has(id));
     if (heating.message) {
       for (const d of ramsesDevices(heating.message)) this.device(d);
-      for (const [k, u] of this.unknown) if (u.fsk && u.messages?.some((m) => m.bits.includes(RAMSES_SYNC))) this.unknown.delete(k);
+      this.forget('ramses');
       return;
     }
     if (heating.weak && this.homeIds('ramses').size) return;
     const { frame, weak } = this.tapo.burst(b);
     if (frame) {
       for (const d of tapoDevices(frame)) this.device(d);
-      // The app used to list these signals as unknown.
-      for (const [k, u] of this.unknown) if (u.fsk && TAPO_HEX.test(u.messages?.[0]?.hex ?? '')) this.unknown.delete(k);
+      this.forget('tapo');
       return;
     }
     if (weak && this.homeIds('tapo').size) return;
@@ -203,6 +218,22 @@ export class SrdReceiver extends IsmReceiver {
     return new Set([...this.devices.values()].filter((d) => d.system === system).map((d) => d.id));
   }
 
+  /** Takes signals of a system off the unknown list (all systems without `system`). */
+  forget(system) {
+    for (const [k, u] of this.unknown) {
+      if (u.fsk && u.messages?.some((m) => {
+        const f = familiar(m.bits);
+        return f && (!system || f.system === system);
+      })) this.unknown.delete(k);
+    }
+  }
+
+  /** Unknown signals from an earlier visit may be ones the app has learned to read since. */
+  restore(snap) {
+    super.restore(snap);
+    this.forget();
+  }
+
   /** An FSK burst in an unknown language: list it by bit rate and sync word. */
   unknownFsk(b, hz) {
     const u = readUnknown(b);
@@ -212,7 +243,10 @@ export class SrdReceiver extends IsmReceiver {
     let s = 0;
     while (s + 1 < u.bits.length && u.bits[s] !== u.bits[s + 1] && s < 4) s++;
     const bits = u.bits.slice(s);
-    const word = hexText(bits.slice(0, 16));
+    // A system we can read, but too weak this time. Once it is in the list, that is enough.
+    const f = familiar(bitText(bits));
+    if (f && this.homeIds(f.system).size) return;
+    const word = f?.system ?? hexText(bits.slice(0, 16));
     const kbit = 1000 / u.us;
     const known = Object.entries(SYNC_NAMES).find(([w]) => hexText(u.bits.slice(0, 40)).includes(w) || bitText(u.bits.slice(0, 40)).includes(bitsOfHex(w)));
     const now = Date.now();
@@ -235,7 +269,7 @@ export class SrdReceiver extends IsmReceiver {
     const packets = [...(old?.packets ?? []), { t: now, p: u.runs.map(([a, c]) => [Math.round(a), Math.round(c)]) }].slice(-5);
     const log = [...(old?.log ?? []), [now, msg.bits]].slice(-150);
     this.unknown.set(key, {
-      key, fsk: true, kbit: Math.round(kbit * 10) / 10, mhz, hint: known?.[1] ?? null,
+      key, fsk: true, kbit: Math.round(kbit * 10) / 10, mhz, hint: f?.hint ?? known?.[1] ?? null,
       pulses: [Math.round(u.us)], gaps: [Math.round(u.us)], n: u.runs.length,
       count: (old?.count ?? 0) + 1, seen: now, first: old?.first ?? now, packets, messages, log,
       rows: [{ bits: msg.bits, hex: msg.hex, count: 1, coding: 'FSK' }],
@@ -247,8 +281,6 @@ export class SrdReceiver extends IsmReceiver {
     this.onUnknown?.();
   }
 }
-
-const bitsOfHex = (h) => [...h].map((c) => parseInt(c, 16).toString(2).padStart(4, '0')).join('');
 
 // ---------- Demo ----------
 

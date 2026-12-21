@@ -119,6 +119,14 @@ else {
     assert.equal(dec.sender(bad), null);
     assert.equal(dec.sender(bad).addr[0], '34:000001');
   }
+  // Signals kept as unknown before the app could read them go away, also with wrong bits; others stay.
+  {
+    const old = (key, ...rows) => ({ key, fsk: true, count: 9, seen: Date.now(), messages: rows.map((bits) => ({ bits })) });
+    const text = (hex) => [...hex].map((c) => parseInt(c, 16).toString(2).padStart(4, '0')).join('');
+    const rx = receiver();
+    rx.restore({ unknown: [old('a', text('332CAD0C88004E010ED1')), old('b', text('332CACCD53332CB4')), old('c', text('AAAAAFF802CCAAACA95A52')), old('d', text('E9CAE9CA1234567890AB'))] });
+    assert.deepEqual([...rx.unknown.keys()], ['d']);
+  }
   // The demo through the whole receiver, clean and with noise.
   for (const s of [0.01, 0.08]) {
     const rx = receiver();
