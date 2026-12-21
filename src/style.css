@@ -565,3 +565,70 @@ footer { padding: 1rem; }
 .tpms-list .locked { color: var(--muted); font-size: .85rem; text-align: right; align-self: center; }
 #ismMetric { margin: .5rem 0 0; }
 #ismInfo433[hidden], #ismInfo868[hidden] { display: none; }
+
+/* ---------- Aircraft scanner ---------- */
+.fs-hero { margin: .25rem 1rem .75rem; padding: .8rem .9rem .5rem; border: 1px solid var(--line); border-radius: 1rem; background: linear-gradient(160deg, #18263a, var(--panel) 65%); transition: border-color .2s, box-shadow .2s; }
+.fs-hero.talking { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok), 0 0 24px rgba(63,185,80,.18); background: linear-gradient(160deg, #143321, var(--panel) 65%); }
+.fs-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.fs-state { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.fs-state::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: var(--line); }
+.fs-hero.scanning .fs-state { color: var(--text); }
+.fs-hero.scanning .fs-state::before { background: var(--accent); animation: fs-pulse 1.4s ease-in-out infinite; }
+.fs-hero.talking .fs-state { color: var(--ok); }
+.fs-hero.talking .fs-state::before { background: var(--ok); }
+@keyframes fs-pulse { 50% { opacity: .35; } }
+.fs-place { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: .4rem .7rem; border-radius: 999px; border: 1px solid var(--line); background: rgba(13,17,23,.5); font-size: .8rem; }
+.fs-name { margin-top: .7rem; font-size: 1.55rem; line-height: 1.2; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-meta { min-height: 1.35em; color: var(--muted); font-size: .92rem; font-variant-numeric: tabular-nums; }
+.fs-hero.talking .fs-meta { color: var(--text); }
+.fs-band { display: block; width: 100%; height: 64px; margin-top: .7rem; }
+.fs-scale { position: relative; height: 1rem; color: var(--muted); font-size: .68rem; font-variant-numeric: tabular-nums; }
+.fs-scale span { position: absolute; }
+.fs-scale span:not(:first-child):not(:last-child) { transform: translateX(-50%); }
+.fs-heard { margin: .9rem 1rem 0; }
+.fs-heard h3 { margin: 0 0 .4rem; font-size: .9rem; }
+.fs-heard ul { list-style: none; margin: 0; padding: 0 0 .2rem; display: flex; gap: .4rem; overflow-x: auto; scrollbar-width: none; }
+.fs-heard li { flex: none; }
+.fs-heard button { display: grid; grid-template-columns: auto auto; gap: 0 .6rem; text-align: left; padding: .45rem .7rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--panel); }
+.fs-heard button.live { border-color: var(--ok); }
+.fs-heard .nm { grid-column: 1 / -1; grid-row: 1; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85rem; font-weight: 600; }
+.fs-heard time, .fs-heard small { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.fs-heard small { text-align: right; }
+.fs-kinds { margin: .9rem 1rem .3rem; }
+.fs-kinds .chip-btn { padding: .45rem .75rem; font-variant-numeric: tabular-nums; }
+.fs-kinds .chip-btn.on { border-color: var(--accent); background: #14233a; }
+.fs-kinds .chip-btn:not(.on) { opacity: .6; }
+.fs-count { margin: .3rem 1rem .2rem; }
+.fs-sec > summary small { color: var(--muted); font-weight: 400; margin-left: .3rem; white-space: nowrap; }
+.fs-rows { list-style: none; margin: 0; padding: 0 .3rem .3rem; }
+.fs-row { display: flex; align-items: center; border-top: 1px solid var(--line); padding-right: .4rem; }
+.fs-main { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: .6rem; min-height: 3.2rem; padding: .35rem .5rem; border: 0; background: none; text-align: left; }
+.fs-main .ic { flex: none; width: 1.5rem; text-align: center; }
+.fs-main .tx { min-width: 0; }
+.fs-main strong, .fs-main small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-main strong { font-size: .92rem; font-weight: 600; }
+.fs-main small { color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.fs-level { position: absolute; left: .5rem; bottom: 0; height: 2px; max-width: calc(100% - 1rem); background: var(--muted); }
+.fs-level.hot { background: var(--ok); }
+.fs-row.off .fs-main { opacity: .45; }
+.fs-row.cur { background: rgba(47,129,247,.12); border-radius: .5rem; }
+.fs-row.busy { background: rgba(63,185,80,.16); }
+.fs-row.busy strong { color: var(--ok); }
+.fs-ico { flex: none; width: 2.4rem; height: 2.8rem; border: 0; background: none; color: var(--muted); font-size: 1.05rem; }
+.fs-star.on { color: #e3b341; }
+.fs-toggle { flex: none; position: relative; width: 2.9rem; height: 2.8rem; border: 0; background: none; }
+.fs-toggle::before { content: ''; position: absolute; left: .3rem; top: .75rem; width: 2.3rem; height: 1.3rem; border-radius: 999px; background: var(--line); transition: background .15s; }
+.fs-toggle::after { content: ''; position: absolute; left: .45rem; top: .9rem; width: 1rem; height: 1rem; border-radius: 50%; background: #c9d1d9; transition: transform .15s; }
+.fs-toggle[aria-checked=true]::before { background: var(--accent); }
+.fs-toggle[aria-checked=true]::after { transform: translateX(1rem); background: white; }
+.fs-range { display: block; margin: .7rem 0; font-size: .85rem; color: var(--muted); }
+.fs-range output { float: right; color: var(--text); }
+.fs-range input { display: block; width: 100%; margin-top: .3rem; accent-color: var(--accent); }
+#airScanPanel .info .check { display: block; margin-bottom: .5rem; font-size: .85rem; }
+#airScanPanel .info a { color: var(--accent); }
+.fs-gps { width: 100%; }
+.fs-search { width: 100%; margin-top: .5rem; padding: .7rem .8rem; border-radius: .6rem; border: 1px solid var(--line); background: var(--panel); }
+.fs-results { list-style: none; margin: .4rem 0; padding: 0; display: grid; gap: .3rem; }
+.fs-results button { width: 100%; text-align: left; padding: .55rem .8rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--panel); }
+.fs-results small { display: block; color: var(--muted); font-size: .75rem; }
+@media (prefers-reduced-motion: reduce) { .fs-hero.scanning .fs-state::before { animation: none; } }

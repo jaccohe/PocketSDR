@@ -68,6 +68,7 @@ export class ChannelScanner {
     this.skipped = new Map(); // index -> time it was last heard while skipped
     this.onChange = null; // (scanner) => void when the channel or busy state changes
     this.busy = false;
+    this.clock = () => performance.now(); // replaced in tests
     this.setSampleRate(1_024_000);
   }
 
@@ -113,7 +114,7 @@ export class ChannelScanner {
     this.busy = false;
     this.skipped.clear();
     // Ignore the first moment after retuning: the tuner is still settling.
-    this.settleUntil = performance.now() + 300;
+    this.settleUntil = this.clock() + 300;
     this.active = true;
   }
 
@@ -125,7 +126,7 @@ export class ChannelScanner {
   }
 
   receiveSamples(block) {
-    if (!this.active || block.frequency !== this.center || performance.now() < this.settleUntil) return;
+    if (!this.active || block.frequency !== this.center || this.clock() < this.settleUntil) return;
     const n = this.n;
     const segments = Math.min(4, Math.floor(block.I.length / n));
     if (segments < 1) return;
@@ -146,6 +147,7 @@ export class ChannelScanner {
     for (let i = 0; i < fb.length; i++) this.sorted[i] = acc[fb[i]];
     this.sorted.sort();
     const floor = this.sorted[Math.floor(fb.length * 0.3)] + 1e-20;
+    this.noise = floor / segments; // noise power of one FFT bin
     for (let c = 0; c < this.bins.length; c++) {
       const bins = this.bins[c];
       let p = 0;
@@ -155,7 +157,7 @@ export class ChannelScanner {
       const prev = this.levels[c];
       this.levels[c] = db > prev ? db : prev * 0.7 + db * 0.3;
     }
-    this.update(performance.now());
+    this.update(this.clock());
   }
 
   /** The scan logic, run after every measurement. */
@@ -182,11 +184,7 @@ export class ChannelScanner {
     }
     if (this.current === null) {
       this.busy = false;
-      let best = null;
-      for (let i = 0; i < lv.length; i++) {
-        if (!this.enabled.has(i) || this.skipped.has(i) || this.hits[i] < 2) continue;
-        if (best === null || lv[i] > lv[best]) best = i;
-      }
+      const best = this.pick();
       if (best !== null) {
         this.current = best;
         this.busy = true;
@@ -196,19 +194,30 @@ export class ChannelScanner {
     if (before !== this.current || wasBusy !== this.busy) this.onChange?.(this);
   }
 
+  /** The busy channel to go to, or null: the strongest. */
+  pick() {
+    const lv = this.levels;
+    let best = null;
+    for (let i = 0; i < lv.length; i++) {
+      if (!this.enabled.has(i) || this.skipped.has(i) || this.hits[i] < 2) continue;
+      if (best === null || lv[i] > lv[best]) best = i;
+    }
+    return best;
+  }
+
   /** Audio should be on: the channel is busy or in its hang time. */
   get audible() {
-    return this.current !== null && (this.busy || performance.now() - this.lastHeard <= this.hangMs);
+    return this.current !== null && (this.busy || this.clock() - this.lastHeard <= this.hangMs);
   }
 
   /** Leave the current channel and ignore it until it has been quiet for 2 s. */
   skip() {
     if (this.current === null) return;
-    this.skipped.set(this.current, performance.now());
+    this.skipped.set(this.current, this.clock());
     this.current = null;
     this.pinned = false;
     this.busy = false;
-    this.update(performance.now());
+    this.update(this.clock());
     this.onChange?.(this);
   }
 
@@ -222,7 +231,7 @@ export class ChannelScanner {
       this.lastHeard = 0;
       this.busy = this.levels[i] > this.threshold;
     }
-    this.update(performance.now());
+    this.update(this.clock());
     this.onChange?.(this);
   }
 }
