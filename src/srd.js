@@ -1,0 +1,298 @@
+// The 868 MHz receiver: weather stations, meters and alarm sensors.
+//
+// One dongle view covers 868.1 to 869.1 MHz. Two channels come out of it:
+// - 868.1–868.5 MHz: weather stations, power plugs, alarm sensors (FSK at
+//   several bit rates and OOK) and meters in mode S.
+// - 868.95 MHz: gas, water and heat meters (wireless M-Bus mode T and C),
+//   and OOK alarm sensors.
+// Devices, history and unknown signals work as on 433 MHz (see ism.js).
+
+import { Channelizer } from './dsp.js';
+import { IsmReceiver, PulseDetector, decodePacket } from './ism.js';
+import { BurstDetector, burstFrequency, readAfterSync, readUnknown } from './fsk.js';
+import { FSK_MODES, decodeFsk, decodeSrdOok, encodeBresser6, encodeLacrosse, encodeOlympia } from './srd-protocols.js';
+import { TC_SYNC, S_SYNC, TC_US, S_US, TC_MAX_BITS, S_MAX_BITS, decodeTC, decodeS, encodeT } from './wmbus.js';
+import { bytesOf } from './ism-protocols.js';
+
+export const SRD_RATE = 1_024_000;
+export const SRD_CENTER = 868_620_000;
+export const SRD_LOW = 868_305_000;
+export const SRD_METER = 868_950_000;
+
+/** Sync words of systems the app recognises but can't read. */
+const SYNC_NAMES = { E9CA: 'HomeMatic', '2DD4': 'chip van HopeRF' };
+
+/** Which extra value of a sensor goes into its history: the first it has. */
+export const OTHER = ['moisture', 'power', 'co2', 'pm25', 'pressure'];
+
+/** The reading that matters most on a meter: { v, unit, digits }. */
+export function meterMain(m) {
+  const x = m.values;
+  if (!x) return null;
+  if (x.volume !== undefined) return { v: x.volume, unit: 'm³', digits: 3 };
+  if (x.energy !== undefined) return { v: x.energy, unit: 'kWh', digits: 1 };
+  if (x.hca !== undefined) return { v: x.hca, unit: 'eenheden', digits: 0 };
+  if (x.temperature !== undefined) return { v: x.temperature, unit: '°C', digits: 1 };
+  if (x.power !== undefined) return { v: x.power, unit: 'W', digits: 0 };
+  return null;
+}
+
+const bitText = (bits) => bits.join('');
+const hexText = (bits) => [...bytesOf(bits)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+
+export class SrdReceiver extends IsmReceiver {
+  constructor() {
+    super();
+    this.prefix = '868:';
+    this.step = 5 * 60_000; // more values per point than on 433 MHz, so fewer points
+    this.stats.bursts = 0;
+  }
+
+  setup() {
+    this.chan = { low: new Channelizer(this.rate, SRD_LOW - SRD_CENTER, 2, 200_000, 23), meter: new Channelizer(this.rate, SRD_METER - SRD_CENTER, 2, 130_000, 23) };
+    const fs = this.rate / 2;
+    const low = this.lowChannel(fs, SRD_LOW);
+    const meter = this.meterChannel(fs);
+    this.dcI = 0;
+    this.dcQ = 0;
+    this.feed = (I, Q) => {
+      this.chan.low.process(I, Q, low);
+      this.chan.meter.process(I, Q, meter);
+    };
+  }
+
+  /** For recordings: `which` is 'low' or 'meter', centred on that channel already. */
+  setupDirect(rate, which) {
+    this.rate = rate;
+    this.chan = {};
+    this.dcI = 0;
+    this.dcQ = 0;
+    const out = which === 'low' ? this.lowChannel(rate, SRD_LOW) : this.meterChannel(rate);
+    this.feed = (I, Q) => {
+      for (let n = 0; n < I.length; n++) out(I[n], Q[n]);
+    };
+  }
+
+  lowChannel(fs, hz) {
+    const ook = new PulseDetector(fs, (p) => this.ookPacket(p, true));
+    const burst = new BurstDetector(fs, (I, Q) => this.lowBurst(I, Q, fs, hz));
+    return (i, q) => {
+      ook.sample(Math.sqrt(i * i + q * q));
+      burst.sample(i, q);
+    };
+  }
+
+  meterChannel(fs) {
+    const ook = new PulseDetector(fs, (p) => this.ookPacket(p, false));
+    const burst = new BurstDetector(fs, (I, Q) => this.meterBurst(I, Q, fs));
+    return (i, q) => {
+      ook.sample(Math.sqrt(i * i + q * q));
+      burst.sample(i, q);
+    };
+  }
+
+  receiveSamples(block) {
+    if (!this.active) return;
+    if (Math.abs(this.rate - SRD_RATE) > 1000 && !this.direct) return;
+    if (!this.chan) this.setup();
+    // Take out the dongle's DC spike (a copy: others may use these samples too).
+    const N = block.I.length;
+    if (this.bufI?.length !== N) {
+      this.bufI = new Float32Array(N);
+      this.bufQ = new Float32Array(N);
+    }
+    for (let n = 0; n < N; n++) {
+      this.dcI += (block.I[n] - this.dcI) * 0.0002;
+      this.dcQ += (block.Q[n] - this.dcQ) * 0.0002;
+      this.bufI[n] = block.I[n] - this.dcI;
+      this.bufQ[n] = block.Q[n] - this.dcQ;
+    }
+    this.feed(this.bufI, this.bufQ);
+  }
+
+  /** [time, temperature, humidity, wind, rain, other]; for a meter [time, reading]. */
+  historyPoint(d, dev, now) {
+    // `dev` rather than `d`: a weather station spreads its values over several messages.
+    if (d.kind === 'meter') return dev.values ? [now, meterMain(dev)?.v ?? null] : null;
+    if (d.kind !== 'sensor') return null;
+    const other = OTHER.map((k) => dev[k]).find((v) => v !== undefined);
+    return [dev.temperature, dev.humidity, dev.wind, dev.rain, other].reduce((a, v) => [...a, v ?? null], [now]);
+  }
+
+  ookPacket(p, listUnknown) {
+    this.stats.packets++;
+    this.lastPacket = p;
+    let found = decodeSrdOok(p);
+    if (!found.length) found = decodePacket(p);
+    if (!found.length && listUnknown) {
+      this.addUnknown(p);
+      this.onUnknown?.(p);
+    }
+    for (const d of found) if (d.kind !== 'clock') this.device(d);
+    this.lastPacket = null;
+  }
+
+  meterBurst(I, Q, fs) {
+    this.stats.bursts++;
+    const b = burstFrequency(I, Q, fs);
+    for (const h of readAfterSync(b, TC_US, TC_SYNC, TC_MAX_BITS, { minScore: 0.72 })) {
+      const r = decodeTC(h.bits);
+      if (r) {
+        this.device(r);
+        return;
+      }
+    }
+  }
+
+  lowBurst(I, Q, fs, hz) {
+    this.stats.bursts++;
+    const b = burstFrequency(I, Q, fs, 100_000);
+    const seen = new Set();
+    for (const m of FSK_MODES) {
+      for (const h of readAfterSync(b, m.us, m.sync, m.bytes * 8)) {
+        const T = (m.us * b.rate) / 1e6;
+        const r = decodeFsk(m, h.bits, (h.at - fs * 0.0002) / T); // half the pre-roll came from before the burst
+        // One burst often holds the same message several times.
+        // Eight check bits let noise through now and then; a real one fits well.
+        if (r && (h.score < 0.9 || h.spread > 0.4) && /^LaCrosse/.test(r.model)) continue;
+        const key = r && JSON.stringify(r);
+        if (!r || seen.has(key)) continue;
+        seen.add(key);
+        this.device(r);
+      }
+      if (seen.size) return;
+    }
+    for (const h of readAfterSync(b, S_US, S_SYNC, S_MAX_BITS)) {
+      const r = decodeS(h.bits);
+      if (r) {
+        this.device(r);
+        return;
+      }
+    }
+    this.unknownFsk(b, hz);
+  }
+
+  /** An FSK burst in an unknown language: list it by bit rate and sync word. */
+  unknownFsk(b, hz) {
+    const u = readUnknown(b);
+    if (!u || u.bits.length < 40) return;
+    // The preamble may end one bit earlier or later: start at the first
+    // two equal bits, which is where the sync word breaks the 0101 pattern.
+    let s = 0;
+    while (s + 1 < u.bits.length && u.bits[s] !== u.bits[s + 1] && s < 4) s++;
+    const bits = u.bits.slice(s);
+    const word = hexText(bits.slice(0, 16));
+    const kbit = 1000 / u.us;
+    const known = Object.entries(SYNC_NAMES).find(([w]) => hexText(u.bits.slice(0, 40)).includes(w) || bitText(u.bits.slice(0, 40)).includes(bitsOfHex(w)));
+    const now = Date.now();
+    const key = `fsk:${Math.round(Math.log(u.us) / Math.log(1.12))}:${word}`;
+    const old = this.unknown.get(key);
+    if (old && now - old.seen < 1000) {
+      old.seen = now;
+      return;
+    }
+    const mhz = Math.round((hz + b.hz) / 1e4) / 100;
+    const msg = { bits: bitText(bits), hex: hexText(bits), count: 1, first: now, last: now };
+    const messages = [...(old?.messages ?? [])];
+    const same = messages.find((m) => m.bits === msg.bits);
+    if (same) {
+      same.count++;
+      same.last = now;
+    } else messages.push(msg);
+    messages.sort((a, c) => c.last - a.last);
+    messages.length = Math.min(messages.length, 30);
+    const packets = [...(old?.packets ?? []), { t: now, p: u.runs.map(([a, c]) => [Math.round(a), Math.round(c)]) }].slice(-5);
+    const log = [...(old?.log ?? []), [now, msg.bits]].slice(-150);
+    this.unknown.set(key, {
+      key, fsk: true, kbit: Math.round(kbit * 10) / 10, mhz, hint: known?.[1] ?? null,
+      pulses: [Math.round(u.us)], gaps: [Math.round(u.us)], n: u.runs.length,
+      count: (old?.count ?? 0) + 1, seen: now, first: old?.first ?? now, packets, messages, log,
+      rows: [{ bits: msg.bits, hex: msg.hex, count: 1, coding: 'FSK' }],
+    });
+    if (this.unknown.size > 60) {
+      const oldest = [...this.unknown.values()].sort((a, c) => a.seen - c.seen)[0];
+      this.unknown.delete(oldest.key);
+    }
+    this.onUnknown?.();
+  }
+}
+
+const bitsOfHex = (h) => [...h].map((c) => parseInt(c, 16).toString(2).padStart(4, '0')).join('');
+
+// ---------- Demo ----------
+
+const fskBits = (bytes, preamble = 5) => {
+  const all = [...Array(preamble).fill(0xaa), 0x2d, 0xd4, ...bytes, 0];
+  return all.flatMap((x) => [7, 6, 5, 4, 3, 2, 1, 0].map((k) => (x >> k) & 1));
+};
+const bcdLe = (v, n) => Array.from({ length: n }, (_, i) => {
+  const d = Math.floor(v / 100 ** i) % 100;
+  return (Math.floor(d / 10) << 4) | (d % 10);
+});
+const makerBytes = (s) => {
+  const m = [...s].reduce((a, c) => a * 32 + c.charCodeAt(0) - 64, 0);
+  return [m & 255, m >> 8];
+};
+
+/** A meter telegram (mode T); `records` null = encrypted. */
+export function demoMeter(code, id, type, count, records) {
+  const body = records ?? Array.from({ length: 32 }, (_, i) => (i * 73 + count * 31 + 17) & 255);
+  return encodeT([0x44, ...makerBytes(code), ...bcdLe(id, 4), 1, type, 0x7a, count & 255, 0, 0, records ? 0 : 5, ...body]);
+}
+
+/**
+ * Demo: a weather station, a freezer thermometer, a door contact, a water
+ * meter that sends openly and a gas meter that doesn't.
+ */
+export function srdDemo(amplitude = 0.2) {
+  let bursts = [];
+  let next = 0;
+  let k = 0;
+  let ph = 0;
+  let lastRate = 0;
+  let open = false;
+  const make = (t) => {
+    const n = k++ % 8;
+    const wind = 4 + Math.sin(t / 40) * 2;
+    const st = { wind, gust: wind * 1.6, windDir: 225 };
+    if (n === 0 || n === 4) return { us: 122, hz: 868_300_000, dev: 45_000, bits: fskBits(encodeBresser6(0x188002c3, { ...st, temperature: 6.4 + Math.sin(t / 60), humidity: 84 })) };
+    if (n === 2) return { us: 122, hz: 868_300_000, dev: 45_000, bits: fskBits(encodeBresser6(0x188002c3, { ...st, rain: 312.4 + Math.floor(t / 60) * 0.4 })) };
+    if (n === 1 || n === 5) return { us: 58, hz: 868_260_000, dev: 45_000, bits: fskBits(encodeLacrosse(37, -18.6 + Math.sin(t / 50) * 0.8)) };
+    if (n === 3) {
+      open = !open;
+      return { us: 366, hz: 868_440_000, dev: 25_000, bits: fskBits(encodeOlympia(0x4c21a7, open)) };
+    }
+    if (n === 6) return { us: 10, hz: 868_950_000, dev: 50_000, bits: demoMeter('DME', 61742035, 7, k, [0x0c, 0x13, ...bcdLe(482_310 + Math.floor(t / 20), 4), 0x02, 0x5a, 0x73, 0x00]) };
+    return { us: 10, hz: 868_950_000, dev: 50_000, bits: demoMeter('FLO', 30514877, 3, k, null) };
+  };
+  const gen = (first, rate, center, I, Q) => {
+    I.fill(0);
+    Q.fill(0);
+    if (rate !== lastRate) {
+      lastRate = rate;
+      bursts = [];
+      next = first + Math.round(rate * 0.7);
+    }
+    const end = first + I.length;
+    while (next < end) {
+      bursts.push({ start: next, ...make(next / rate) });
+      next += Math.round(rate * 1.7);
+    }
+    for (const b of bursts) {
+      const off = b.hz - center;
+      if (Math.abs(off) > rate / 2) continue;
+      const spc = (rate * b.us) / 1e6;
+      for (let n = Math.max(0, b.start - first); n < I.length; n++) {
+        const c = Math.floor((first + n - b.start) / spc);
+        if (c >= b.bits.length) break;
+        ph += (2 * Math.PI * (off + (b.bits[c] ? b.dev : -b.dev))) / rate;
+        if (ph > Math.PI) ph -= 2 * Math.PI;
+        else if (ph < -Math.PI) ph += 2 * Math.PI;
+        I[n] += amplitude * Math.cos(ph);
+        Q[n] += amplitude * Math.sin(ph);
+      }
+    }
+    bursts = bursts.filter((b) => b.start + (b.bits.length * rate * b.us) / 1e6 > end);
+  };
+  return Object.assign(gen, { hz: 868_600_000, width: 900_000 });
+}

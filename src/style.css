@@ -512,3 +512,8 @@ footer { padding: 1rem; }
 .iss-passes .pass span.good { color: var(--text); }
 .iss-full { display: block; width: 100%; border-radius: .5rem; background: #000; }
 #issProgress { height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+
+/* ---------- 868 MHz ---------- */
+.tpms-list .locked { color: var(--muted); font-size: .85rem; text-align: right; align-self: center; }
+#ismMetric { margin: .5rem 0 0; }
+#ismInfo433[hidden], #ismInfo868[hidden] { display: none; }
