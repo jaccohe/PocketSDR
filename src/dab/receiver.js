@@ -19,6 +19,7 @@ export class DabReceiver {
     this.slide = null; // object URL of its latest slideshow image
     this.onPad = null; // () => void
     this.gen = 0; // tune counter, shared with the worker
+    this.pick = 0; // station counter, likewise
     this.skip = 0; // samples still to throw away after a tune
   }
 
@@ -41,10 +42,14 @@ export class DabReceiver {
         if (this.slide) URL.revokeObjectURL(this.slide);
         this.slide = m.slide ? URL.createObjectURL(new Blob([m.slide.bytes], { type: m.slide.mime })) : null;
         this.onPad?.();
+      } else if (!this.active || this.sid === null || m.pick !== this.pick) {
+        // Sound of a station that is no longer wanted.
       } else if (m.type === 'gap') {
-        if (this.active && this.sid !== null) this.player.gap(m.seconds);
+        this.player.gap(m.seconds);
       } else if (m.type === 'au') {
-        if (this.active && this.sid !== null) this.player.push(m.au, m.cfg);
+        this.player.push(m.au, m.cfg);
+      } else if (m.type === 'pcm') {
+        this.player.playPcm(m.pcm);
       }
     };
   }
@@ -74,27 +79,29 @@ export class DabReceiver {
     // The USB transfers already under way still hold the old channel.
     this.skip = Math.round(DAB_RATE * 0.3);
     this.worker.postMessage({ type: 'tune', hz, gen: this.gen });
-    if (this.sid !== null) this.worker.postMessage({ type: 'select', sid: this.sid });
+    if (this.sid !== null) this.worker.postMessage({ type: 'select', sid: this.sid, pick: this.pick });
   }
 
   select(sid) {
     this.sid = sid;
+    this.pick++;
     this.player.stop();
-    this.worker?.postMessage({ type: 'select', sid });
+    this.worker?.postMessage({ type: 'select', sid, pick: this.pick });
   }
 
   async setDemo(on) {
     this.ensureWorker();
     this.demo = on;
-    let aac = null;
-    if (on) {
+    const load = async (file) => {
       try {
-        aac = new Uint8Array(await (await fetch(new URL('dab/demo-aac.bin', document.baseURI))).arrayBuffer());
+        const res = await fetch(new URL(`dab/${file}`, document.baseURI));
+        return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
       } catch {
-        aac = null;
+        return null;
       }
-    }
-    this.worker.postMessage({ type: 'demo', on, aac }, aac ? [aac.buffer] : []);
+    };
+    const [aac, mp2] = on ? await Promise.all([load('demo-aac.bin'), load('demo.mp2')]) : [null, null];
+    this.worker.postMessage({ type: 'demo', on, aac, mp2 }, [aac, mp2].filter(Boolean).map((x) => x.buffer));
   }
 
   receiveSamples(block) {

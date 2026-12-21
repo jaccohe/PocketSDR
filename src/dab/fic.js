@@ -2,10 +2,14 @@
 // FIGs that describe the ensemble (EN 300 401 clauses 5.2, 6 and 8).
 import { Viterbi, makePlan, prbs } from './viterbi.js';
 import { crc16 } from './crc.js';
-import { decodeLabel, eepPlan } from './tables.js';
+import { decodeLabel, eepPlan, uepPlan } from './tables.js';
 
 const FIC_PLAN = makePlan([[21, 16], [3, 15]]); // 2304 bits -> 768 bits
 const FIC_PRBS = prbs(768);
+
+// Audio service component types (TS 101 756 table 2a): 0 and 1 are classic DAB.
+const ASCTY_DABPLUS = 63;
+const isMp2 = (ascty) => ascty === 0 || ascty === 1;
 
 export class Ensemble {
   constructor() {
@@ -16,7 +20,7 @@ export class Ensemble {
     this.eid = null;
     this.label = '';
     this.services = new Map(); // sid -> { sid, label, pty, components: [{ subch, ascty, primary }] }
-    this.subchannels = new Map(); // id -> { id, start, size, option, level, bitrate } or { id, start, uep }
+    this.subchannels = new Map(); // id -> { id, start, size, option, level, bitrate, plan } or { id, start, size, uep, bitrate, plan }
     this.changed = false;
   }
 
@@ -30,7 +34,16 @@ export class Ensemble {
     return s;
   }
 
-  /** Audio services we can play (DAB+), sorted by name. */
+  /** Whether a sub-channel carries classic DAB audio (MP2) instead of DAB+. */
+  isMp2(subch) {
+    for (const s of this.services.values()) {
+      const c = s.components.find((x) => x.subch === subch);
+      if (c) return isMp2(c.ascty);
+    }
+    return false;
+  }
+
+  /** Audio services, sorted by name; `dabPlus` or `mp2` tells which decoder plays them. */
   audioServices() {
     const out = [];
     for (const s of this.services.values()) {
@@ -42,7 +55,8 @@ export class Ensemble {
         label: s.label || `Service ${s.sid.toString(16).toUpperCase()}`,
         pty: s.pty,
         subch: c.subch,
-        dabPlus: c.ascty === 63,
+        dabPlus: c.ascty === ASCTY_DABPLUS,
+        mp2: isMp2(c.ascty),
         bitrate: sub?.bitrate || 0,
         ready: !!sub && !!s.label,
       });
@@ -135,8 +149,11 @@ export class FicDecoder {
           }
           i += 4;
         } else {
-          if (!e.subchannels.has(id)) {
-            e.subchannels.set(id, { id, start, size: 0, uep: f[i + 2] & 0x3f, plan: null, bitrate: 0 });
+          const uep = f[i + 2] & 0x3f;
+          const prev = e.subchannels.get(id);
+          // Table switch 0 is the only table there is.
+          if (!((f[i + 2] >> 6) & 1) && (!prev || prev.start !== start || prev.uep !== uep)) {
+            e.subchannels.set(id, { id, start, uep, ...uepPlan(uep) });
             e.changed = true;
           }
           i += 3;

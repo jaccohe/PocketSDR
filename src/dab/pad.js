@@ -2,6 +2,8 @@
 // Dynamic Label Segments ("now playing" text) and MOT Slideshow images
 // (ETSI TS 101 499). In DAB+ the PAD travels in a Data Stream Element at the
 // start of each AAC access unit: X-PAD in reversed byte order, then 2 bytes F-PAD.
+// Classic DAB (MP2) has the same bytes at the end of each audio frame, with the
+// scale factor CRCs in between.
 import { crc16 } from './crc.js';
 import { decodeLabel } from './tables.js';
 
@@ -29,6 +31,7 @@ export class PadDecoder {
 
   reset() {
     this.lastApp = 0;
+    this.lastLen = 0; // X-PAD bytes used by the last frame with a contents indicator
     this.dg = { dls: null, mot: null }; // data groups being collected: { kind, bytes: [], need }
     this.motLength = 0; // from the last data group length indicator
     this.dls = { toggle: -1, charset: 0, segs: [], text: null };
@@ -42,7 +45,11 @@ export class PadDecoder {
     if (pad) this.pad(pad);
   }
 
-  pad(pad) {
+  /**
+   * Feeds X-PAD + F-PAD. In an MP2 frame nothing tells where the X-PAD starts:
+   * pass everything that can belong to it with `exact` false.
+   */
+  pad(pad, exact = true) {
     const L = pad.length;
     if (L < 2) return;
     const f0 = pad[L - 2];
@@ -67,7 +74,7 @@ export class PadDecoder {
           if (app === 0) break; // end marker
           fields.push({ app, len: XPAD_LENGTHS[b >> 5] });
         }
-      } else fields.push({ app: 0, len: x.length });
+      } else fields.push({ app: 0, len: exact ? x.length : this.lastLen });
     } else return;
     for (const fl of fields) {
       const data = x.subarray(pos, Math.min(x.length, pos + fl.len));
@@ -80,6 +87,7 @@ export class PadDecoder {
       this.lastApp = app;
       this.field(app, data);
     }
+    if (ci) this.lastLen = pos;
   }
 
   field(app, data) {
@@ -356,8 +364,8 @@ export class PadEncoder {
     this.slideNext = -1;
   }
 
-  /** The DSE (to put in front of an AAC access unit) for the next frame. */
-  nextDse() {
+  /** X-PAD (in transmission order) + F-PAD for the next frame; at most 58 bytes. */
+  nextPad() {
     const ci = [];
     const fields = [];
     // Dynamic label: one subfield per frame.
@@ -385,10 +393,15 @@ export class PadEncoder {
       ci.push((XPAD_LENGTHS.indexOf(len) << 5) | (start ? APP.MOT_START : APP.MOT_CONT));
       fields.push(pad(this.motQueue.splice(0, len), len));
     }
-    if (!ci.length) return Uint8Array.of(0x81, 2, 0, 0); // F-PAD only
+    if (!ci.length) return Uint8Array.of(0, 0); // F-PAD only
     if (ci.length < 4) ci.push(0); // end marker
     const x = [...ci, ...fields.flat()];
-    const p = [...x.reverse(), (0 << 6) | (2 << 4), 0x02];
+    return Uint8Array.from([...x.reverse(), (0 << 6) | (2 << 4), 0x02]);
+  }
+
+  /** The DSE (to put in front of an AAC access unit) for the next frame. */
+  nextDse() {
+    const p = this.nextPad();
     const n = p.length;
     return Uint8Array.from(n >= 255 ? [0x81, 255, n - 255, ...p] : [0x81, n, ...p]);
   }

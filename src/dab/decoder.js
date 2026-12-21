@@ -1,16 +1,17 @@
-// Complete DAB+ receiver chain: I/Q samples in, ensemble info and HE-AAC
-// access units out. Runs in a worker in the app, and directly in tests.
+// Complete DAB receiver chain: I/Q samples in, ensemble info and audio out:
+// HE-AAC access units for DAB+, decoded sound for classic DAB (MP2). Runs in a worker in the app, and directly in tests.
 import { OfdmDemod } from './ofdm.js';
 import { FicDecoder, Ensemble } from './fic.js';
 import { SubchannelDecoder } from './msc.js';
 import { SuperframeDecoder } from './superframe.js';
+import { Mp2Stream } from './mp2.js';
 import { PadDecoder } from './pad.js';
 import { BITS_PER_SYMBOL, CIF_BITS, CU_BITS, CIF_SYMBOLS, FIC_SYMBOLS } from './tables.js';
 
 const MSC_FIRST = FIC_SYMBOLS + 1; // data symbol index of the first MSC symbol
 
 export class DabDecoder {
-  constructor({ onEnsemble = () => {}, onAu = () => {}, onGap = () => {}, onStatus = () => {}, onDls = () => {}, onSlide = () => {} } = {}) {
+  constructor({ onEnsemble = () => {}, onAu = () => {}, onPcm = () => {}, onGap = () => {}, onStatus = () => {}, onDls = () => {}, onSlide = () => {} } = {}) {
     this.onEnsemble = onEnsemble;
     this.onAu = onAu;
     this.onStatus = onStatus;
@@ -29,6 +30,8 @@ export class DabDecoder {
       this.pad.au(au);
       this.onAu(au, cfg);
     }, (seconds) => onGap(seconds));
+    this.mp2 = new Mp2Stream((pcm) => onPcm(pcm), (seconds) => onGap(seconds), (pad) => this.pad.pad(pad, false));
+    this.audio = this.superframe; // the one of these two that is in use
     this.lastStatus = 0;
     this.nextCif = null; // CIF counter expected in the next frame
     this.missedCifs = 0;
@@ -60,7 +63,11 @@ export class DabDecoder {
     const c = s && (s.components.find((x) => x.primary) || s.components[0]);
     const subch = c ? c.subch : null;
     const sub = subch !== null ? this.ensemble.subchannels.get(subch) : null;
-    if (sub && (subch !== this.selected || !this.channel || this.channel.sub !== sub)) this.select(subch);
+    if (sub && (subch !== this.selected || !this.channel || this.channel.sub !== sub || this.audio !== this.audioFor(subch))) this.select(subch);
+  }
+
+  audioFor(subch) {
+    return this.ensemble.isMp2(subch) ? this.mp2 : this.superframe;
   }
 
   /** Plays the sub-channel with this id (null stops). */
@@ -71,7 +78,8 @@ export class DabDecoder {
     this.nextCif = null;
     this.emptyCif = null;
     this.held = null;
-    this.superframe.reset();
+    this.audio = this.audioFor(subch);
+    this.audio.reset();
     this.pad.reset();
     this.pad.onDls('');
     this.pad.onSlide(null);
@@ -141,7 +149,7 @@ export class DabDecoder {
         quality: info.quality || 0,
         ficOk: this.fic.ok,
         ficBad: this.fic.bad,
-        audio: { ...this.superframe.stats },
+        audio: { ...this.audio.stats },
         resyncs: info.resyncs ?? 0,
         missedCifs: this.missedCifs,
       });
@@ -152,7 +160,7 @@ export class DabDecoder {
     const sub = this.channel.sub;
     for (let c = 0; c < 4; c++) {
       const bytes = this.channel.push(soft, c * CIF_BITS + sub.start * CU_BITS);
-      if (bytes) this.superframe.push(bytes);
+      if (bytes) this.audio.push(bytes);
     }
   }
 
@@ -171,14 +179,14 @@ export class DabDecoder {
     if (missed > 64 || missed % 4) {
       // Too long ago (or the counter makes no sense): start over.
       this.channel = new SubchannelDecoder(this.channel.sub);
-      this.superframe.reset();
+      this.audio.reset();
       return;
     }
     this.missedCifs += missed;
     const empty = this.emptyCif ?? (this.emptyCif = new Float32Array(this.channel.bits));
     for (let c = 0; c < missed; c++) {
       const bytes = this.channel.push(empty, 0);
-      if (bytes) this.superframe.push(bytes);
+      if (bytes) this.audio.push(bytes);
     }
   }
 

@@ -14,6 +14,7 @@
     "test:p2000": "node scripts/p2000-test.mjs",
     "test:ism": "node scripts/ism-test.mjs",
     "test:dab": "node scripts/dab-test.mjs",
+    "test:mp2": "node scripts/mp2-test.mjs",
     "test:aprs": "node scripts/aprs-test.mjs",
     "test:pad": "node scripts/pad-test.mjs",
     "build:mbelib": "sh scripts/build-mbelib.sh",

@@ -1,5 +1,6 @@
-// Plays DAB+ access units: WebCodecs AudioDecoder (HE-AAC with 960-sample
-// frames) into a Web Audio context.
+// Plays DAB audio in a Web Audio context: DAB+ access units through the
+// WebCodecs AudioDecoder (HE-AAC with 960-sample frames), and the sound of
+// classic DAB stations, which the worker has already decoded.
 import { codecFor } from './superframe.js';
 
 export class DabPlayer {
@@ -28,6 +29,7 @@ export class DabPlayer {
     return this.ac && this.at ? Math.max(0, this.at - this.ac.currentTime) : 0;
   }
 
+  /** Whether this browser can decode DAB+ (classic DAB always works). */
   static supported() {
     return typeof AudioDecoder !== 'undefined';
   }
@@ -103,23 +105,40 @@ export class DabPlayer {
     // from the super frame header then.
     const rate = data.sampleRate > 0 ? data.sampleRate : this.rate || 48000;
     const buf = this.ac.createBuffer(2, n, rate);
-    let peak = 0;
     for (let c = 0; c < 2; c++) {
       const out = buf.getChannelData(c);
       data.copyTo(out, { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' });
-      for (let i = 0; i < n; i += 16) peak = Math.max(peak, Math.abs(out[i]));
     }
     data.close();
+    this.enqueue(buf, `${n}@${data.sampleRate}${rate !== data.sampleRate ? `→${rate}` : ''}`);
+  }
+
+  /** Plays decoded sound: { rate, channels: [Float32Array, ...] }. */
+  playPcm({ rate, channels }) {
+    if (!this.ac) return;
+    const n = channels[0].length;
+    const buf = this.ac.createBuffer(2, n, rate);
+    for (let c = 0; c < 2; c++) buf.copyToChannel(channels[c] ?? channels[0], c);
+    this.error = '';
+    this.enqueue(buf, `${n}@${rate} MP2`);
+  }
+
+  enqueue(buf, format) {
+    let peak = 0;
+    for (let c = 0; c < 2; c++) {
+      const x = buf.getChannelData(c);
+      for (let i = 0; i < x.length; i += 16) peak = Math.max(peak, Math.abs(x[i]));
+    }
     if (!this.played) this.t0 = this.ac.currentTime;
     this.played++;
-    this.audioSeconds += n / rate;
-    this.lastFormat = `${n}@${data.sampleRate}${rate !== data.sampleRate ? `→${rate}` : ''}`;
+    this.audioSeconds += buf.duration;
+    this.lastFormat = format;
     this.level = 0.8 * this.level + 0.2 * peak;
     const src = this.ac.createBufferSource();
     src.buffer = buf;
     src.connect(this.gain);
     src.start(this.schedule());
-    this.at += n / rate;
+    this.at += buf.duration;
   }
 
   /** Start time for the next piece of audio. */
