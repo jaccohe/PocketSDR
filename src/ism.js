@@ -17,6 +17,9 @@ export const ISM_RATE = 1_024_000;
 export const ISM_CENTER = ISM_FREQ - 300_000;
 
 const END_GAP_US = 20_000;
+const HISTORY_STEP = 2 * 60_000;
+export const HISTORY_AGE = 7 * 24 * 3600_000;
+const HISTORY_MAX = 5100;
 
 // ---------- Pulse detector ----------
 
@@ -511,6 +514,21 @@ export class IsmReceiver {
     }
   }
 
+  /** Everything worth keeping between visits (see restore). */
+  snapshot() {
+    return {
+      devices: [...this.devices.values()],
+      unknown: [...this.unknown.values()].filter((u) => u.count >= 2),
+    };
+  }
+
+  /** Devices from an earlier visit; those not heard for a week are dropped. */
+  restore(snap) {
+    const now = Date.now();
+    for (const d of snap?.devices ?? []) if (d?.key && now - d.seen < HISTORY_AGE) this.devices.set(d.key, d);
+    for (const u of snap?.unknown ?? []) if (u?.key && now - u.seen < 2 * 24 * 3600_000) this.unknown.set(u.key, u);
+  }
+
   device(d) {
     this.stats.decoded++;
     const now = Date.now();
@@ -523,6 +541,13 @@ export class IsmReceiver {
       return;
     }
     dev = { ...dev, ...d, key, seen: now, count: (dev?.count ?? 0) + 1, first: dev?.first ?? now };
+    if (d.kind === 'sensor' && d.temperature !== undefined) {
+      // History: one point per 2 minutes (sensors repeat themselves), a week long.
+      const h = (dev.history ??= []);
+      const last = h[h.length - 1];
+      if (!last || now - last[0] >= HISTORY_STEP) h.push([now, d.temperature, d.humidity ?? null]);
+      while (h.length && (h.length > HISTORY_MAX || now - h[0][0] > HISTORY_AGE)) h.shift();
+    }
     this.devices.set(key, dev);
     this.onDevice?.(dev, isNew);
   }

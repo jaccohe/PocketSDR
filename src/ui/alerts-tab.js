@@ -14,6 +14,7 @@ const mhz = (hz) => (hz / 1e6).toLocaleString('nl-NL', { minimumFractionDigits: 
 
 const $ = (id) => document.getElementById(id);
 const P2000_KEY = 'pocketsdr.p2000';
+const ISM_KEY = 'pocketsdr.ism';
 const MAX_MESSAGES = 300;
 
 function hhmmss(t) {
@@ -31,7 +32,8 @@ function ago(t) {
   const s = Math.max(0, Math.round((Date.now() - t) / 1000));
   if (s < 60) return `${s} s geleden`;
   if (s < 3600) return `${Math.round(s / 60)} min geleden`;
-  return `${Math.round(s / 3600)} uur geleden`;
+  if (s < 48 * 3600) return `${Math.round(s / 3600)} uur geleden`;
+  return `${Math.round(s / 86400)} dagen geleden`;
 }
 
 export function bindAlertsTab(app) {
@@ -226,6 +228,31 @@ export function bindAlertsTab(app) {
   // ---------- 433 MHz ----------
 
   const events = [];
+  // History: what was heard on 433 MHz survives a reload or closing the app.
+  try {
+    const saved = JSON.parse(localStorage.getItem(ISM_KEY) ?? 'null');
+    if (saved) {
+      app.ism.restore(saved);
+      events.push(...(saved.events ?? []).filter((e) => Date.now() - e.time < 7 * 24 * 3600_000));
+    }
+  } catch { /* start empty */ }
+  let saveTimer = 0;
+  function saveIsm() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = 0;
+      const snap = { ...app.ism.snapshot(), events: events.slice(0, 100) };
+      for (let tries = 0; tries < 4; tries++) {
+        try {
+          localStorage.setItem(ISM_KEY, JSON.stringify(snap));
+          return;
+        } catch {
+          // Storage full: keep the newest half of every history and try again.
+          for (const d of snap.devices) if (d.history) d.history = d.history.slice(d.history.length >> 1);
+        }
+      }
+    }, 5000);
+  }
 
   function sensorName(d) {
     return s.ismNames[d.key] || `${d.model} · kanaal ${d.channel} · ${d.id}`;
@@ -258,14 +285,8 @@ export function bindAlertsTab(app) {
       if (d.battery === false) meta.classList.add('low');
       meta.textContent = `${ago(d.seen)}${d.battery === false ? ' · batterij bijna leeg' : ''}`;
       b.append(meta);
-      b.addEventListener('click', () => {
-        const n = prompt('Naam voor deze thermometer (bijvoorbeeld Tuin of Schuur)?', s.ismNames[d.key] ?? '');
-        if (n === null) return;
-        if (n.trim()) s.ismNames[d.key] = n.trim();
-        else delete s.ismNames[d.key];
-        app.save();
-        renderIsm();
-      });
+      if (d.history?.length > 1) b.append(sparkline(d.history));
+      b.addEventListener('click', () => openSensor(d.key));
       grid.append(b);
     }
     // Tyre sensors, newest first.
@@ -300,7 +321,7 @@ export function bindAlertsTab(app) {
       const what = document.createElement('span');
       what.textContent = e.model;
       const time = document.createElement('time');
-      time.textContent = hhmmss(e.time);
+      time.textContent = dayLabel(e.time) + hhmmss(e.time);
       head.append(what, time);
       const text = document.createElement('div');
       text.className = 'msg-text';
@@ -373,11 +394,180 @@ export function bindAlertsTab(app) {
       events.unshift({ model: what, text, time: d.seen });
       if (events.length > 100) events.length = 100;
     }
+    saveIsm();
     if (visible && kind === 'ism') renderIsm();
+    if (openKey === d.key) renderSensor();
   };
   app.ism.onUnknown = () => {
+    saveIsm();
     if (visible && kind === 'ism') renderIsm();
   };
+
+  // ---------- Sensor history ----------
+
+  function sparkline(h) {
+    const c = document.createElement('canvas');
+    c.className = 'spark';
+    c.width = 160;
+    c.height = 32;
+    const g = c.getContext('2d');
+    const pts = h.filter((p) => Date.now() - p[0] < 24 * 3600_000);
+    if (pts.length < 2) return c;
+    const ts = pts.map((p) => p[1]);
+    const lo = Math.min(...ts);
+    const hi = Math.max(...ts, lo + 1);
+    const t0 = pts[0][0];
+    const span = Math.max(1, pts[pts.length - 1][0] - t0);
+    g.strokeStyle = '#f0883e';
+    g.lineWidth = 2;
+    g.beginPath();
+    pts.forEach((p, i) => {
+      const x = ((p[0] - t0) / span) * 158 + 1;
+      const y = 30 - ((p[1] - lo) / (hi - lo)) * 28;
+      if (i) g.lineTo(x, y);
+      else g.moveTo(x, y);
+    });
+    g.stroke();
+    return c;
+  }
+
+  let openKey = null;
+  let range = 24 * 3600_000;
+  const dlg = $('ismDialog');
+
+  function openSensor(key) {
+    openKey = key;
+    renderSensor();
+    dlg.showModal();
+  }
+
+  function fmt(t) {
+    return `${t.toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} °C`;
+  }
+
+  function renderSensor() {
+    const d = app.ism.devices.get(openKey);
+    if (!d) return;
+    $('ismDlgTitle').textContent = sensorName(d);
+    for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
+    const now = Date.now();
+    const pts = (d.history ?? []).filter((p) => now - p[0] <= range);
+    const ts = pts.map((p) => p[1]);
+    const hs = pts.map((p) => p[2]).filter((x) => x !== null);
+    $('ismDlgStats').textContent = pts.length
+      ? `Nu ${fmt(d.temperature)}${d.humidity != null ? `, ${d.humidity}%` : ''} · laagste ${fmt(Math.min(...ts))} · hoogste ${fmt(Math.max(...ts))}${hs.length ? ` · vocht ${Math.min(...hs)}–${Math.max(...hs)}%` : ''}`
+      : 'Nog geen metingen in deze periode.';
+    $('ismDlgMeta').textContent = `${d.model} · kanaal ${d.channel} · id ${d.id} · ${d.count}× gehoord, eerst ${new Date(d.first).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+    drawChart($('ismChart'), pts, now - range, now);
+  }
+
+  function drawChart(c, pts, from, to) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth || 320;
+    const h = c.clientHeight || 200;
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+    const g = c.getContext('2d');
+    g.scale(dpr, dpr);
+    g.clearRect(0, 0, w, h);
+    const L = 36;
+    const R = 34;
+    const T = 8;
+    const B = 20;
+    g.font = '11px system-ui, sans-serif';
+    g.fillStyle = '#8b949e';
+    g.strokeStyle = 'rgba(139,148,158,.25)';
+    g.lineWidth = 1;
+    // Time grid: every 3 hours for a day, every day for a week.
+    const step = to - from > 2 * 24 * 3600_000 ? 24 * 3600_000 : 3 * 3600_000;
+    const x = (t) => L + ((t - from) / (to - from)) * (w - L - R);
+    const first = new Date(from);
+    first.setMinutes(0, 0, 0);
+    if (step >= 24 * 3600_000) first.setHours(0);
+    else first.setHours(Math.ceil(first.getHours() / 3) * 3);
+    g.textAlign = 'center';
+    for (let t = first.getTime(); t <= to; t += step) {
+      if (t < from) continue;
+      g.beginPath();
+      g.moveTo(x(t), T);
+      g.lineTo(x(t), h - B);
+      g.stroke();
+      const dt = new Date(t);
+      g.fillText(step >= 24 * 3600_000 ? dt.toLocaleDateString('nl-NL', { weekday: 'short' }) : `${dt.getHours()}:00`, x(t), h - 6);
+    }
+    if (pts.length < 2) return;
+    const ts = pts.map((p) => p[1]);
+    let lo = Math.floor(Math.min(...ts) - 0.5);
+    let hi = Math.ceil(Math.max(...ts) + 0.5);
+    if (hi - lo < 4) [lo, hi] = [lo - 1, hi + 1];
+    const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (h - T - B);
+    g.textAlign = 'right';
+    for (const v of [lo, (lo + hi) / 2, hi]) g.fillText(`${Math.round(v * 10) / 10}°`, L - 4, y(v) + 4);
+    const line = (key, color, dash, scale) => {
+      g.strokeStyle = color;
+      g.lineWidth = 2;
+      g.setLineDash(dash);
+      g.beginPath();
+      let pen = false;
+      let prev = 0;
+      for (const p of pts) {
+        if (p[key] === null) continue;
+        const yy = scale(p[key]);
+        // A gap of more than 15 minutes: the sensor was not heard, don't draw through it.
+        if (pen && p[0] - prev < 15 * 60_000) g.lineTo(x(p[0]), yy);
+        else g.moveTo(x(p[0]), yy);
+        pen = true;
+        prev = p[0];
+      }
+      g.stroke();
+      g.setLineDash([]);
+    };
+    if (pts.some((p) => p[2] !== null)) {
+      const hy = (v) => T + (1 - v / 100) * (h - T - B);
+      g.textAlign = 'left';
+      g.fillStyle = '#58a6ff';
+      for (const v of [0, 50, 100]) g.fillText(`${v}%`, w - R + 4, hy(v) + 4);
+      line(2, '#58a6ff', [4, 3], hy);
+    }
+    line(1, '#f0883e', [], y);
+  }
+
+  for (const b of document.querySelectorAll('#ismRange button')) {
+    b.addEventListener('click', () => {
+      range = Number(b.dataset.ms);
+      renderSensor();
+    });
+  }
+  $('ismDlgClose').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('close', () => {
+    openKey = null;
+  });
+  $('ismDlgName').addEventListener('click', () => {
+    const n = prompt('Naam voor deze thermometer (bijvoorbeeld Tuin of Schuur)?', s.ismNames[openKey] ?? '');
+    if (n === null) return;
+    if (n.trim()) s.ismNames[openKey] = n.trim();
+    else delete s.ismNames[openKey];
+    app.save();
+    renderSensor();
+    renderIsm();
+  });
+  $('ismDlgForget').addEventListener('click', () => {
+    if (!confirm('Deze thermometer en zijn geschiedenis vergeten?')) return;
+    app.ism.devices.delete(openKey);
+    delete s.ismNames[openKey];
+    app.save();
+    saveIsm();
+    dlg.close();
+    renderIsm();
+  });
+  $('ismClear').addEventListener('click', () => {
+    if (!confirm('Alle 433 MHz-apparaten, metingen en meldingen wissen?')) return;
+    app.ism.devices.clear();
+    app.ism.unknown.clear();
+    events.length = 0;
+    localStorage.removeItem(ISM_KEY);
+    renderIsm();
+  });
 
   // ---------- Common ----------
 
