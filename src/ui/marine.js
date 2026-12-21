@@ -1,7 +1,7 @@
 // Marifoon on the map tab, under the ships: listen to a channel (or scan the
 // ship channels) while AIS keeps the map up to date. See src/marine.js.
 
-import { MARINE_CHANNELS, marineChannel, windowFor, channelLabel, mhz } from '../marine.js';
+import { MARINE_CHANNELS, marineChannel, windowFor, channelLabel, mhz, shipHz } from '../marine.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,8 +34,24 @@ export function bindMarine(app) {
   function listen(c) {
     const win = windowFor(c);
     const list = inView(win);
+    if (!list.some((x) => x.hz === c.hz)) list.push(c);
     m.listen(win, list, list.findIndex((x) => x.hz === c.hz));
   }
+
+  // From the band sweep: listen to the channel on this frequency. False if there is none.
+  app.marineListenHz = (hz) => {
+    let c = channels().find((x) => Math.abs(x.hz - hz) <= 1500);
+    for (let ch = 1; !c && ch <= 88; ch++) {
+      if (shipHz(ch) === null) continue;
+      for (const shore of [false, true]) {
+        const x = marineChannel(ch, '', shore);
+        if (x && Math.abs(x.hz - hz) <= 1500) c = x;
+      }
+    }
+    if (!c || !windowFor(c)) return false;
+    listen(c);
+    return true;
+  };
 
   function render() {
     const cur = m.current;

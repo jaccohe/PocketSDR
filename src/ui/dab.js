@@ -188,6 +188,50 @@ export function bindDab(app) {
 
   $('dabScan').addEventListener('click', scan);
 
+  // From the band sweep: DAB+ on one channel. Plays the first station of the
+  // ensemble; if the channel hasn't been scanned yet, listens for it first.
+  app.openDab = async (hz) => {
+    const ch = CHANNELS.find((c) => c.hz === hz);
+    if (!ch || scanning) return;
+    setMode('dab');
+    app.showTab('rx');
+    let e = ensembles.find((x) => x.hz === hz);
+    if (!e) {
+      if (!DabPlayer.supported()) {
+        $('dabState').textContent = 'Deze browser kan geen DAB+-geluid afspelen (WebCodecs ontbreekt). Gebruik Chrome.';
+        return;
+      }
+      dab.player.resume();
+      scanning = true;
+      scanAbort = false;
+      dab.select(null);
+      $('dabScan').textContent = '■ Stop zoeken';
+      $('dabScanBox').hidden = false;
+      $('dabScanProgress').style.width = '0';
+      $('dabScanState').textContent = `Kanaal ${ch.name} beluisteren…`;
+      renderNow();
+      try {
+        if (await tuneTo(hz)) e = await listen(ch);
+        if (e) merge(e);
+      } finally {
+        scanning = false;
+        $('dabScan').textContent = '🔎 Zoek DAB+ zenders';
+        $('dabScanProgress').style.width = '100%';
+        $('dabScanState').textContent = e?.services.length
+          ? `${e.label} op kanaal ${ch.name}: ${e.services.length} zenders.`
+          : `Geen DAB+ gevonden op kanaal ${ch.name}.`;
+        save();
+        renderList();
+        renderNow();
+      }
+      if (!e?.services.length) {
+        await stop();
+        return;
+      }
+    }
+    await play(e.hz, e.services[0].sid);
+  };
+
   // ---------- Live updates from the decoder ----------
 
   dab.onEnsemble = (snap) => {

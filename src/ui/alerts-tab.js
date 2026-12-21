@@ -355,6 +355,14 @@ export function bindAlertsTab(app) {
   }
 
   for (const [id, d] of Object.entries(KINDS)) $(d.seg).addEventListener('click', () => setKind(id));
+  // From the band sweep: show this kind and start receiving it.
+  app.openAlerts = async (what) => {
+    if (kind !== what) setKind(what);
+    app.showTab('alerts');
+    if (app.job !== jobId()) await app.startJob(jobId(), kind === 'pocsag' ? pocsagCenter(pocsagFreqs()) : undefined);
+    updateButton();
+    render();
+  };
   $('alertStart').addEventListener('click', async () => {
     if (app.job === jobId()) await app.stopJob(false);
     else await app.startJob(jobId(), kind === 'pocsag' ? pocsagCenter(pocsagFreqs()) : undefined);

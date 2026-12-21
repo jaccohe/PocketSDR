@@ -9,6 +9,7 @@ import { FakeRtlDeviceProvider } from '@jtarrio/webrtlsdr/fakertl/fakertl.js';
 import { noise, sum, tone, modulateFM as fmAt, modulateAM as amAt, wbfmSignal } from '@jtarrio/signals/sources/generators.js';
 import { Scope } from './scope.js';
 import { Sweeper, SweepView, SWEEP_RATE, HOP_HZ, BANDS, guessMode, channelAt } from './sweep.js';
+import { identify } from './sweep-id.js';
 import { ChannelScanner, PLANS, MODE_BW, planTuning, channelName } from './scanner.js';
 import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.js';
 import { DigitalReceiver, VoicePlayer } from './digital/receiver.js';
@@ -1179,6 +1180,8 @@ async function startSweep(range) {
   // and starting again only refreshes what's on screen.
   if (!sweepView.data || sweepView.start !== range[0] || sweepView.stop < range[1] || sweepView.stop - range[1] >= HOP_HZ) {
     sweepView.setRange(range[0], range[1]);
+    // Compare with the last sweep of this range, also from an earlier session.
+    sweepView.baseline = loadBaseline(sweepView.rangeKey());
   }
   try {
     // Only the hops that are visible are measured: zoom in and the sweep follows.
@@ -1198,6 +1201,8 @@ async function startSweep(range) {
     }
   } finally {
     sweeper.cancel();
+    sweepView.detect();
+    saveBaseline();
     sweepView.hop = null;
     sweepView.dirty = true;
     $('sweepProgress').style.width = '0';
@@ -1234,14 +1239,194 @@ function updateSweepButtons() {
 
 function showSweepReadout(hz, level) {
   selectedHz = hz;
-  // Snap to a marine channel when the tap is that close, so "Luister hier" hits it exactly.
+  const sig = sweepView.selected;
+  const id = identify(hz, sig?.width ?? 0, channelAt);
+  // Snap to a channel when the tap is that close, so "Luister hier" hits it exactly.
   const ch = channelAt(hz);
   if (ch) hz = selectedHz = ch.hz;
   const lvl = level === null ? '' : ` · ${level.toFixed(0)} dB boven ruis`;
   const chText = ch ? `<br><span class="channel"></span>` : '';
   $('sweepReadout').innerHTML = `<strong>${formatMHz(Math.round(hz / 1000) * 1000)} MHz</strong>${chText}<br><span class="hint">${guessMode(hz)}${lvl}</span>`;
   if (ch) $('sweepReadout').querySelector('.channel').textContent = ch.text;
+  showSweepInfo(id, sig);
   updateSweepButtons();
+}
+
+/** The card under the sweep: what the tapped signal probably is, and a button that fits it. */
+let sweepId = null;
+function showSweepInfo(id, sig) {
+  sweepId = id;
+  $('sweepInfo').hidden = false;
+  $('sweepInfoName').textContent = id.name;
+  $('sweepInfoNew').hidden = !sig?.isNew;
+  $('sweepInfoText').textContent = id.info;
+  const meta = [];
+  if (sig) meta.push(`${formatWidth(sig.width)} breed`, `${sig.db.toFixed(0)} dB boven ruis`);
+  $('sweepInfoMeta').textContent = meta.join(' · ');
+  const btn = $('sweepAction');
+  btn.hidden = !id.action;
+  if (id.action) btn.textContent = id.action.label;
+}
+
+function formatWidth(hz) {
+  return hz >= 1e6 ? `${(hz / 1e6).toFixed(1).replace('.', ',')} MHz` : `${Math.max(1, Math.round(hz / 1000))} kHz`;
+}
+
+/** Runs the action of the card: open the part of the app that fits the signal. */
+async function sweepAction() {
+  const id = sweepId;
+  const a = id?.action;
+  if (!a) return;
+  const btn = $('sweepAction');
+  btn.disabled = true;
+  try {
+    if (a.kind === 'listen') await listenHere();
+    else if (a.kind === 'map') await app.openMap(a.what);
+    else if (a.kind === 'alerts') await app.openAlerts(a.what);
+    else if (a.kind === 'dab') await app.openDab(id.hz);
+    else if (a.kind === 'scanner') {
+      if (sweeping) await stopSweepAndWait();
+      const prefs = scanPrefs();
+      if (prefs.plan !== a.plan || !scanning) {
+        prefs.plan = a.plan;
+        $('scanPlan').value = a.plan;
+        saveSettings(settings);
+        buildScanGrid();
+        if (scanning) await restartScan();
+        else await startScan();
+      }
+      showTab('scan');
+    } else if (a.kind === 'air') {
+      const hz = snapNear(selectedHz, 25_000 / 3, 1500);
+      const f = id.air ?? { hz, name: `${formatMHz(hz).replace('.', ',')} MHz`, ch: formatMHz(hz).replace('.', ',') };
+      await air.listen(f);
+      app.showMapKind?.('planes');
+      showTab('map');
+    } else if (a.kind === 'marine') {
+      if (sweeping) await stopSweepAndWait();
+      if (app.marineListenHz?.(selectedHz)) {
+        app.showMapKind?.('ships');
+        showTab('map');
+      } else await listenHere();
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------- Strongest signals and what's new ----------
+
+const BASE_STORE = 'pocketsdr.sweepBase';
+function loadBaseline(key) {
+  try {
+    return JSON.parse(localStorage.getItem(BASE_STORE) ?? '{}')[key] ?? null;
+  } catch {
+    return null;
+  }
+}
+let baseSaved = 0;
+function saveBaseline() {
+  const snap = sweepView.snapshot();
+  if (!snap) return;
+  baseSaved = Date.now();
+  try {
+    const all = JSON.parse(localStorage.getItem(BASE_STORE) ?? '{}');
+    all[snap.key] = snap;
+    // Keep the four most recent ranges.
+    const keep = Object.values(all).sort((a, b) => b.at - a.at).slice(0, 4);
+    localStorage.setItem(BASE_STORE, JSON.stringify(Object.fromEntries(keep.map((x) => [x.key, x]))));
+  } catch {
+    // Storage full: then there's no comparison with the next session, that's all.
+  }
+}
+
+/** The top list: strongest signals with a name, at most three of a kind so it stays varied. */
+function topSignals() {
+  const out = [];
+  const perKind = {};
+  for (const s of sweepView.signals) {
+    const id = identify(s.hz, s.width, channelAt);
+    // One entry per thing: ADS-B bursts and a DAB+ block can show up as several pieces.
+    if (out.some((o) => o.id.name === id.name && (id.id === 'adsb' || id.id === 'dab' || Math.abs(o.s.hz - s.hz) < 15e3))) continue;
+    if ((perKind[id.id] = (perKind[id.id] ?? 0) + 1) > 3) continue;
+    out.push({ s, id });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+let topShown = [];
+let topPressed = null;
+function renderSweepTop() {
+  const list = topSignals();
+  topShown = list;
+  const ol = $('sweepTop');
+  if (!list.length) {
+    ol.innerHTML = `<li class="empty">${sweepView.data && sweepView.hopFloor?.some(Number.isFinite) ? 'Nog geen duidelijke signalen gevonden.' : 'Start een sweep: de sterkste signalen komen hier.'}</li>`;
+  } else {
+    ol.replaceChildren(
+      ...list.map(({ s, id }, i) => {
+        const li = document.createElement('li');
+        const b = document.createElement('button');
+        b.dataset.i = String(i);
+        b.classList.toggle('current', sweepView.selected?.hz === s.hz);
+        const n = document.createElement('span');
+        n.className = 'n';
+        n.textContent = id.name;
+        if (s.isNew) {
+          const tag = document.createElement('em');
+          tag.className = 'new-tag';
+          tag.textContent = 'nieuw';
+          n.prepend(tag);
+        }
+        const f = document.createElement('small');
+        f.textContent = `${formatMHz(Math.round(s.hz / 1000) * 1000).replace('.', ',')} MHz · ${formatWidth(s.width)}`;
+        n.append(f);
+        const r = document.createElement('span');
+        r.className = 'r';
+        r.textContent = `+${s.db.toFixed(0)} dB`;
+        b.append(n, r);
+        li.append(b);
+        return li;
+      }),
+    );
+  }
+  const fresh = sweepView.signals.filter((s) => s.isNew).length;
+  $('sweepNewNote').textContent = fresh
+    ? `${fresh} ${fresh === 1 ? 'signaal is' : 'signalen zijn'} nieuw sinds de vorige sweep (groen gemarkeerd).`
+    : sweepView.baseline || sweepView.prev?.some(Number.isFinite)
+      ? 'Niets nieuws sinds de vorige sweep.'
+      : '';
+}
+
+/** Jump to a signal from the top list: zoom in on it and select it. */
+function goToSignal(s) {
+  const span = Math.max(1e6, s.width * 8);
+  sweepView.setView(s.hz - span / 2, s.hz + span / 2);
+  sweepView.select(s.hz);
+  $('sweepCanvas').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function bindSweepTop() {
+  const ol = $('sweepTop');
+  // The list is redrawn every second: remember what was under the finger at the press.
+  ol.addEventListener('pointerdown', (e) => {
+    const i = e.target.closest('button')?.dataset.i;
+    topPressed = i === undefined ? null : topShown[Number(i)]?.s ?? null;
+  });
+  ol.addEventListener('click', () => {
+    if (topPressed) goToSignal(topPressed);
+    topPressed = null;
+  });
+  setInterval(() => {
+    if (settings.tab !== 'sweep' && !sweeping) return;
+    if (!sweepView.data) return;
+    sweepView.detect();
+    renderSweepTop();
+    if (sweepView.selected && selectedHz !== null) $('sweepInfoNew').hidden = !sweepView.selected.isNew;
+    if (sweeping && Date.now() - baseSaved > 30_000) saveBaseline();
+  }, 1000);
+  renderSweepTop();
 }
 
 /** Rounds to the channel raster when that is within `tol` of the measurement, else to 100 Hz. */
@@ -1331,6 +1516,8 @@ function bindSweepUi() {
   $('zoomOut').addEventListener('click', () => sweepView.zoom(0.5, selectedHz ?? undefined));
   $('zoomAll').addEventListener('click', () => sweepView.zoomAll());
   $('listenHere').addEventListener('click', listenHere);
+  $('sweepAction').addEventListener('click', sweepAction);
+  bindSweepTop();
   $('sweepPeak').addEventListener('change', () => {
     sweepView.peakHold = $('sweepPeak').checked;
     if (sweepView.peakHold) sweepView.clearPeak();
