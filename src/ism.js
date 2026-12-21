@@ -387,6 +387,15 @@ export function guessBits(packet, f = fingerprint(packet)) {
     });
 }
 
+const near = (a, b) => Math.abs(a - b) <= 0.2 * Math.max(a, b);
+/** Two fingerprints from one device: shortest pulse and gap alike, and every width of one found in the other. */
+export function sameDevice(a, b) {
+  if (!near(a.pulses[0], b.pulses[0]) || !near(a.gaps[0], b.gaps[0])) return false;
+  if (Math.max(a.n, b.n) > 2.5 * Math.min(a.n, b.n)) return false;
+  const sub = (x, y) => x.every((v) => y.some((w) => near(v, w)));
+  return (sub(a.pulses, b.pulses) || sub(b.pulses, a.pulses)) && (sub(a.gaps, b.gaps) || sub(b.gaps, a.gaps));
+}
+
 // ---------- Receiver ----------
 
 export class IsmReceiver {
@@ -411,6 +420,7 @@ export class IsmReceiver {
   start() {
     this.active = true;
     this.chan = null;
+    this.since = Date.now(); // what is first heard after this counts as new
   }
 
   stop() {
@@ -487,27 +497,50 @@ export class IsmReceiver {
 
   packet(p) {
     this.stats.packets++;
+    this.lastPacket = p;
     const found = decodePacket(p);
     if (!found.length) {
       this.addUnknown(p);
       this.onUnknown?.(p);
     }
     for (const d of found) this.device(d);
+    this.lastPacket = null;
   }
 
   addUnknown(p) {
     const f = fingerprint(p);
     if (!f) return;
     const now = Date.now();
-    const u = this.unknown.get(f.key);
-    // One press or one transmission repeats itself; count it once per second.
+    // The same device can look a little different from message to message
+    // (a row of only zeros has no long gaps), so match on similar timing.
+    let u = this.unknown.get(f.key) ?? [...this.unknown.values()].find((x) => sameDevice(x, f));
     if (u && now - u.seen < 1000) {
+      // One press or one transmission repeats itself; count it once per second.
       u.seen = now;
       return;
     }
-    // Keep the last few packets, to show their bits and to copy them for analysis.
-    const packets = [...(u?.packets ?? []), p.map(([a, b]) => [Math.round(a), Math.round(b)])].slice(-3);
-    this.unknown.set(f.key, { ...f, count: (u?.count ?? 0) + 1, seen: now, first: u?.first ?? now, packets, rows: guessBits(p, f) });
+    const g = u && u.gaps.length >= f.gaps.length && u.pulses.length >= f.pulses.length ? { pulses: u.pulses, gaps: u.gaps } : { pulses: f.pulses, gaps: f.gaps };
+    const key = u?.key ?? f.key;
+    const rows = guessBits(p, { ...f, ...g });
+    // Keep the last few packets, to show them in the logic analyzer and to copy them.
+    const packets = [...(u?.packets ?? []), { t: now, p: p.map(([a, b]) => [Math.round(a), Math.round(b)]) }].slice(-5);
+    // The different messages of this device: what changes between them?
+    const messages = [...(u?.messages ?? [])];
+    if (rows.length) {
+      const m = messages.find((x) => x.bits === rows[0].bits);
+      if (m) {
+        m.count++;
+        m.last = now;
+      } else messages.push({ bits: rows[0].bits, hex: rows[0].hex, count: 1, first: now, last: now });
+      messages.sort((a, b) => b.last - a.last);
+      messages.length = Math.min(messages.length, 30);
+    }
+    // Every message in order of arrival, kept between visits: patterns over time
+    // (a counter, a temperature that follows the day) show up there.
+    const log = [...(u?.log ?? [])];
+    if (rows.length) log.push([now, rows[0].bits]);
+    if (log.length > 300) log.splice(0, log.length - 300);
+    this.unknown.set(key, { ...g, key, n: f.n, count: (u?.count ?? 0) + 1, seen: now, first: u?.first ?? now, packets, rows, messages, log });
     if (this.unknown.size > 60) {
       const oldest = [...this.unknown.values()].sort((a, b) => a.seen - b.seen)[0];
       this.unknown.delete(oldest.key);
@@ -517,8 +550,9 @@ export class IsmReceiver {
   /** Everything worth keeping between visits (see restore). */
   snapshot() {
     return {
-      devices: [...this.devices.values()],
-      unknown: [...this.unknown.values()].filter((u) => u.count >= 2),
+      devices: [...this.devices.values()].map(({ packet, ...d }) => d),
+      // Two packets per unknown device are enough to look at later; they are large.
+      unknown: [...this.unknown.values()].filter((u) => u.count >= 2).map((u) => ({ ...u, packets: (u.packets ?? []).slice(-2) })),
     };
   }
 
@@ -541,6 +575,8 @@ export class IsmReceiver {
       return;
     }
     dev = { ...dev, ...d, key, seen: now, count: (dev?.count ?? 0) + 1, first: dev?.first ?? now };
+    // The signal itself, for the logic analyzer (not saved between visits).
+    if (this.lastPacket) dev.packet = { t: now, p: this.lastPacket.map(([a, b]) => [Math.round(a), Math.round(b)]) };
     const point = d.kind === 'sensor' && d.temperature !== undefined
       ? [now, d.temperature, d.humidity ?? null, d.wind ?? null]
       : d.kind === 'sensor' && d.rain !== undefined

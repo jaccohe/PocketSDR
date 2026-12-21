@@ -3,6 +3,7 @@
 
 import { SERVICE_NAMES } from '../flex.js';
 import { pocsagCenter, pocsagFits, POCSAG_FREQS } from '../pocsag.js';
+import { bindLogic } from './logic.js';
 
 const KINDS = {
   p2000: { job: 'p2000', start: '▶ Start P2000', seg: 'segP2000', panel: 'p2000Panel' },
@@ -228,6 +229,8 @@ export function bindAlertsTab(app) {
   // ---------- 433 MHz ----------
 
   const events = [];
+  const openAnalyzer = bindLogic();
+  const asPackets = (list, t) => (list ?? []).map((x) => (Array.isArray(x) ? { t, p: x } : x));
   // History: what was heard on 433 MHz survives a reload or closing the app.
   try {
     const saved = JSON.parse(localStorage.getItem(ISM_KEY) ?? 'null');
@@ -269,6 +272,8 @@ export function bindAlertsTab(app) {
     });
   }
   const STALE = 30 * 60_000; // not heard for half an hour: shown dimmed, at the end
+
+  const running0 = () => app.job === 'ism';
 
   function section(id, n, label) {
     $(`ismSec${id}`).hidden = !n;
@@ -381,39 +386,68 @@ export function bindAlertsTab(app) {
       text.className = 'msg-text';
       text.textContent = `Pulsen ${us(u.pulses)} µs, pauzes ${us(u.gaps)} µs, ${u.n} pulsen per bericht`;
       li.append(head, text);
-      if (u.rows?.length) {
-        // The bits, as far as the app can guess them: what changes when the temperature changes or a button is pressed?
+      if (u.messages?.length) {
         const bits = document.createElement('div');
         bits.className = 'bits';
-        bits.textContent = u.rows.map((r) => `${r.hex}  (${r.bits.length} bits${r.count > 1 ? `, ${r.count}×` : ''})`).join('\n');
+        bits.textContent = u.messages.slice(0, 3).map((m) => `${m.hex}  (${m.bits.length} bits, ${m.count}×)`).join('\n');
         const how = document.createElement('small');
         how.className = 'bits-how';
-        how.textContent = `Bits gegokt op ${u.rows[0].coding}`;
+        how.textContent = `${u.messages.length} verschillende bericht${u.messages.length === 1 ? '' : 'en'}${u.log?.length ? ` · ${u.log.length} in de tijdlijn` : ''}`;
         li.append(bits, how);
       }
-      const copy = document.createElement('button');
-      copy.className = 'secondary small copy';
-      copy.textContent = '📋 Kopieer voor analyse';
-      copy.addEventListener('click', async () => {
-        const text = JSON.stringify({ pocketsdr: 'ism-unknown', pulses: u.pulses, gaps: u.gaps, rows: (u.rows ?? []).map((r) => r.hex), packets: u.packets });
-        try {
-          await navigator.clipboard.writeText(text);
-          copy.textContent = '✓ Gekopieerd, plak het in de chat';
-        } catch {
-          prompt('Kopieer deze tekst:', text);
-        }
-      });
-      li.append(copy);
+      const an = document.createElement('button');
+      an.className = 'secondary small copy';
+      an.textContent = '🔍 Analyseer';
+      an.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${us(u.pulses)} µs)`, asPackets(u.packets, u.seen), u.messages ?? [], { pulses: u.pulses, gaps: u.gaps }, u.log ?? []));
+      li.append(an);
       uk.append(li);
     }
+    // New: first heard since Start was pressed (or in the last hour).
+    const since = running0() ? app.ism.since : now - 3600_000;
+    $('ismNewTitle').textContent = running0() ? '🆕 Nieuw sinds je op Start drukte' : '🆕 Nieuw in het laatste uur';
+    const fresh = [
+      ...devs.filter((d) => d.first >= since).map((d) => ({ d, first: d.first })),
+      ...unknown.filter((u) => u.first >= since).map((u) => ({ u, first: u.first })),
+    ].sort((a, b) => b.first - a.first);
+    const nl = $('ismNew');
+    nl.replaceChildren();
+    for (const f of fresh.slice(0, 30)) {
+      const li = document.createElement('li');
+      const what = document.createElement('span');
+      what.className = 'what';
+      const val = document.createElement('span');
+      val.className = 'val';
+      const when = document.createElement('small');
+      when.textContent = hhmmss(f.first).slice(0, 5);
+      if (f.u) {
+        what.textContent = `❓ Onbekend (${us(f.u.pulses)} µs)`;
+        val.textContent = `${f.u.count}×`;
+        li.addEventListener('click', () => openAnalyzer(`Onbekend apparaat (${us(f.u.pulses)} µs)`, asPackets(f.u.packets, f.u.seen), f.u.messages ?? [], { pulses: f.u.pulses, gaps: f.u.gaps }, f.u.log ?? []));
+      } else if (f.d.kind === 'tpms') {
+        what.textContent = `🚗 ${s.ismNames[f.d.key] || f.d.model}`;
+        val.textContent = `${(f.d.kpa / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} bar`;
+        li.addEventListener('click', () => openSensor(f.d.key));
+      } else if (f.d.kind === 'sensor') {
+        what.textContent = `🌡 ${sensorName(f.d)} · ${f.d.model}`;
+        val.textContent = f.d.temperature !== undefined ? `${f.d.temperature.toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} °C` : f.d.rain !== undefined ? `${f.d.rain} mm` : '';
+        li.addEventListener('click', () => openSensor(f.d.key));
+      } else {
+        what.textContent = `🔘 ${f.d.model} ${f.d.code ?? ''}`;
+        val.textContent = `${f.d.count}×`;
+        if (f.d.packet) li.addEventListener('click', () => openAnalyzer(`${f.d.model} ${f.d.code ?? ''}`, [f.d.packet]));
+      }
+      li.append(what, val, when);
+      nl.append(li);
+    }
     const parts = [
+      section('New', fresh.length, '🆕'),
       section('Sensors', sensors.length, '🌡'),
       section('Events', events.length, '🔘'),
       section('Tyres', tyres.length, '🚗'),
       section('Unknown', unknown.length, '❓'),
     ].filter(Boolean);
     $('ismSummary').textContent = parts.join('   ');
-    const running = app.job === 'ism';
+    const running = running0();
     const nothing = !sensors.length && !events.length && !tyres.length && !unknown.length;
     let st = '';
     if (running && nothing) st = 'Luisteren op 433,92 MHz… zodra een thermometer of knop iets zendt, verschijnt hij hier. Veel thermometers zenden maar eens per minuut.';
@@ -492,6 +526,7 @@ export function bindAlertsTab(app) {
     const d = app.ism.devices.get(openKey);
     if (!d) return;
     const tyre = d.kind === 'tpms';
+    $('ismDlgSignal').hidden = !d.packet;
     $('ismDlgTitle').textContent = tyre ? tyreName(d) : sensorName(d);
     for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
     const now = Date.now();
@@ -635,6 +670,10 @@ export function bindAlertsTab(app) {
     });
   }
   $('ismDlgClose').addEventListener('click', () => dlg.close());
+  $('ismDlgSignal').addEventListener('click', () => {
+    const d = app.ism.devices.get(openKey);
+    if (d?.packet) openAnalyzer(`${sensorName(d)} · ${d.model}`, [d.packet]);
+  });
   dlg.addEventListener('close', () => {
     openKey = null;
   });
