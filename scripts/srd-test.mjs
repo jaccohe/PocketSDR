@@ -77,6 +77,7 @@ if (files.length) {
 }
 else {
   const { default: assert } = await import('node:assert/strict');
+  const { parseRamses, encodeRamses, ramsesDevices, RamsesDecoder } = await import('../src/ramses.js');
   const { TapoDecoder, parseTapo, encodeTapo } = await import('../src/tapo.js');
   const { readRecords } = await import('../src/wmbus.js');
   // Data records: volume in litres (BCD), last month's volume (skipped), flow temperature, an error code.
@@ -95,6 +96,29 @@ else {
     }
     assert.deepEqual(r?.addresses, ['BC:07:1D:00:00:01']);
   }
+  // Honeywell / Itho messages.
+  {
+    const soft = (...a) => encodeRamses(...a).slice(32 + 50).map((x) => (x ? 1 : -1));
+    const one = (s) => ramsesDevices(parseRamses(s))[0];
+    const [from, to] = [0x880001, 0x780002]; // 34:000001, 30:000002
+    assert.equal(one(soft(0x3c, [from, to], 0x3220, [0, 0x40, 18, 1, 0x80])).pressure, 1.5);
+    assert.equal(one(soft(0x18, [0x100003, 0x100003], 0x30c9, [0, 0x08, 0x34])).temperature, 21);
+    assert.equal(one(soft(0x18, [0x100003, 0x100003], 0x30c9, [0, 0x7f, 0xff])).temperature, undefined);
+    const hit = soft(0x18, [from, from], 0x30c9, [0, 0x08, 0x34]);
+    // Half of a bit lost: repaired only when the sender is known. A whole bit wrong: never.
+    const at = 11 * 20 + 1;
+    hit[at] = hit[at + 1] = 0.1;
+    hit[at + 2] = hit[at + 3] = -0.1;
+    const fixed = parseRamses(hit, () => true);
+    assert.ok(!parseRamses(hit) || !fixed || fixed.data[1] === 8);
+    const bad = soft(0x18, [from, from], 0x30c9, [0, 0x08, 0x34]);
+    [bad[at], bad[at + 1]] = [bad[at + 1], bad[at]];
+    assert.equal(parseRamses(bad, () => true), null, 'wrong check byte');
+    // Damaged, but the start is clean: the sender counts from the second time on.
+    const dec = new RamsesDecoder();
+    assert.equal(dec.sender(bad), null);
+    assert.equal(dec.sender(bad).addr[0], '34:000001');
+  }
   // The demo through the whole receiver, clean and with noise.
   for (const s of [0.01, 0.08]) {
     const rx = receiver();
@@ -103,7 +127,7 @@ else {
     const I = new Float32Array(N);
     const Q = new Float32Array(N);
     let busy = 0;
-    const secs = 34;
+    const secs = 42;
     for (let k = 0; k * N < SRD_RATE * secs; k++) {
       gen(k * N, SRD_RATE, SRD_CENTER, I, Q);
       for (let i = 0; i < N; i++) {
@@ -116,7 +140,7 @@ else {
     }
     const d = [...rx.devices.values()];
     const get = (re) => d.find((x) => re.test(x.key));
-    assert.equal(d.length, 7, `seven devices at noise ${s}: ${d.map((x) => x.key)}`);
+    assert.equal(d.length, 11, `eleven devices at noise ${s}: ${d.map((x) => x.key)}`);
     const station = get(/Bresser 6/);
     assert.ok(Math.abs(station.temperature - 6.4) < 1.2 && station.rain === 312.4 && station.humidity === 84 && station.windDir === 225, 'weather station');
     assert.ok(get(/TX29/).temperature < -17, 'below zero');
@@ -126,6 +150,8 @@ else {
     assert.ok(water.values.volume >= 482.31 && water.values.flowTemp === 11.5 && !water.encrypted);
     assert.ok(get(/Flonidan/).encrypted && !get(/Flonidan/).values, 'encrypted meter');
     assert.ok(get(/Tapo:BC:07:1D:00:00:01/).beacon && !get(/Tapo:BC:07:1D:00:00:02/).beacon, 'Tapo hub and sensor');
+    assert.ok(Math.abs(get(/Zone 1:01:/).temperature - 20.4) < 0.5 && get(/Zone 2:01:/).temperature === 17.8, 'heating zones');
+    assert.equal(get(/Ventilatieknop/).text, 'Ventilatie: stand 3 (middel)');
     assert.equal([...rx.unknown.values()].filter((u) => u.count > 1).length, 0, 'no ghosts');
     console.log(`noise ${s}: ${d.length} devices, ${rx.stats.bursts} bursts, ${Math.round(busy / secs / 10)}% of one core`);
   }

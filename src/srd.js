@@ -13,6 +13,7 @@ import { BurstDetector, burstFrequency, readAfterSync, readUnknown } from './fsk
 import { FSK_MODES, decodeFsk, decodeSrdOok, encodeBresser6, encodeLacrosse, encodeOlympia } from './srd-protocols.js';
 import { TC_SYNC, S_SYNC, TC_US, S_US, TC_MAX_BITS, S_MAX_BITS, decodeTC, decodeS, encodeT } from './wmbus.js';
 import { bytesOf } from './ism-protocols.js';
+import { RAMSES_US, RAMSES_SYNC, RamsesDecoder, ramsesDevices, encodeRamses } from './ramses.js';
 import { TAPO_US, TapoDecoder, tapoDevices, encodeTapo } from './tapo.js';
 
 export const SRD_RATE = 1_024_000;
@@ -25,6 +26,9 @@ const SYNC_NAMES = { E9CA: 'HomeMatic', '2DD4': 'chip van HopeRF' };
 
 /** Which extra value of a sensor goes into its history: the first it has. */
 export const OTHER = ['moisture', 'power', 'co2', 'pm25', 'pressure'];
+
+/** History columns of a smart home device: each holds the first value it has. */
+export const HOME_COLS = [['temperature', 'boiler'], ['setpoint', 'boilerSet'], ['humidity'], ['demand', 'modulation', 'fan'], ['co2'], ['pressure']];
 
 /** The reading that matters most on a meter: { v, unit, digits }. */
 export function meterMain(m) {
@@ -49,6 +53,7 @@ export class SrdReceiver extends IsmReceiver {
     this.step = 5 * 60_000; // more values per point than on 433 MHz, so fewer points
     this.stats.bursts = 0;
     this.tapo = new TapoDecoder();
+    this.ramses = new RamsesDecoder();
   }
 
   setup() {
@@ -117,6 +122,10 @@ export class SrdReceiver extends IsmReceiver {
   historyPoint(d, dev, now) {
     // `dev` rather than `d`: a weather station spreads its values over several messages.
     if (d.kind === 'meter') return dev.values ? [now, meterMain(dev)?.v ?? null] : null;
+    if (d.kind === 'home') {
+      if (!HOME_COLS.flat().some((k) => d[k] !== undefined)) return null;
+      return [now, ...HOME_COLS.map((ks) => ks.map((k) => dev[k]).find((v) => v !== undefined) ?? null)];
+    }
     if (d.kind !== 'sensor') return null;
     const other = OTHER.map((k) => dev[k]).find((v) => v !== undefined);
     return [dev.temperature, dev.humidity, dev.wind, dev.rain, other].reduce((a, v) => [...a, v ?? null], [now]);
@@ -165,6 +174,13 @@ export class SrdReceiver extends IsmReceiver {
       }
       if (seen.size) return;
     }
+    const heating = this.ramses.burst(b, (id) => this.homeIds('ramses').has(id));
+    if (heating.message) {
+      for (const d of ramsesDevices(heating.message)) this.device(d);
+      for (const [k, u] of this.unknown) if (u.fsk && u.messages?.some((m) => m.bits.includes(RAMSES_SYNC))) this.unknown.delete(k);
+      return;
+    }
+    if (heating.weak && this.homeIds('ramses').size) return;
     const { frame, weak } = this.tapo.burst(b);
     if (frame) {
       for (const d of tapoDevices(frame)) this.device(d);
@@ -172,7 +188,7 @@ export class SrdReceiver extends IsmReceiver {
       for (const [k, u] of this.unknown) if (u.fsk && TAPO_HEX.test(u.messages?.[0]?.hex ?? '')) this.unknown.delete(k);
       return;
     }
-    if (weak && [...this.devices.values()].some((d) => d.kind === 'home')) return;
+    if (weak && this.homeIds('tapo').size) return;
     for (const h of readAfterSync(b, S_US, S_SYNC, S_MAX_BITS)) {
       const r = decodeS(h.bits);
       if (r) {
@@ -181,6 +197,10 @@ export class SrdReceiver extends IsmReceiver {
       }
     }
     this.unknownFsk(b, hz);
+  }
+
+  homeIds(system) {
+    return new Set([...this.devices.values()].filter((d) => d.system === system).map((d) => d.id));
   }
 
   /** An FSK burst in an unknown language: list it by bit rate and sync word. */
@@ -256,7 +276,8 @@ export function demoMeter(code, id, type, count, records) {
 
 /**
  * Demo: a weather station, a freezer thermometer, a door contact, a water
- * meter that sends openly, a gas meter that doesn't and a Tapo hub with a sensor.
+ * meter that sends openly, a gas meter that doesn't and a Tapo hub with a
+ * sensor, heating with two zones and a ventilation remote.
  */
 export function srdDemo(amplitude = 0.2) {
   let bursts = [];
@@ -266,7 +287,7 @@ export function srdDemo(amplitude = 0.2) {
   let lastRate = 0;
   let open = false;
   const make = (t) => {
-    const n = k++ % 10;
+    const n = k++ % 12;
     const wind = 4 + Math.sin(t / 40) * 2;
     const st = { wind, gust: wind * 1.6, windDir: 225 };
     if (n === 0 || n === 4) return { us: 122, hz: 868_300_000, dev: 45_000, bits: fskBits(encodeBresser6(0x188002c3, { ...st, temperature: 6.4 + Math.sin(t / 60), humidity: 84 })) };
@@ -277,6 +298,11 @@ export function srdDemo(amplitude = 0.2) {
       return { us: 366, hz: 868_440_000, dev: 25_000, bits: fskBits(encodeOlympia(0x4c21a7, open)) };
     }
     if (n === 6) return { us: 10, hz: 868_950_000, dev: 50_000, bits: demoMeter('DME', 61742035, 7, k, [0x0c, 0x13, ...bcdLe(482_310 + Math.floor(t / 20), 4), 0x02, 0x5a, 0x73, 0x00]) };
+    if (n === 10) {
+      const c = (x) => [Math.round(x * 100) >> 8, Math.round(x * 100) & 255];
+      return { us: RAMSES_US, hz: 868_300_000, dev: 45_000, bits: encodeRamses(0x18, [0x05a001, 0x05a001], 0x30c9, [0, ...c(20.4 + Math.sin(t / 50) * 0.4), 1, ...c(17.8)]) };
+    }
+    if (n === 11) return { us: RAMSES_US, hz: 868_300_000, dev: 45_000, bits: encodeRamses(0x16, [0x740001], 0x22f1, [0, 3, 4], [k & 255]) };
     if (n >= 8) return { us: TAPO_US, hz: 868_330_000, dev: 25_000, bits: n === 8 ? encodeTapo(TAPO_BEACON) : encodeTapo([0xd9, ...TAPO_HUB, ...TAPO_SENSOR, ...Array.from({ length: 27 }, (_, i) => (i * 89 + k * 7) & 255)], true) };
     return { us: 10, hz: 868_950_000, dev: 50_000, bits: demoMeter('FLO', 30514877, 3, k, null) };
   };
