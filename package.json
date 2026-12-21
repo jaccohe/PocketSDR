@@ -21,6 +21,7 @@
     "test:tpms": "node scripts/tpms-test.mjs",
     "test:sonde": "node scripts/sonde-test.mjs",
     "test:acars": "node scripts/acars-test.mjs",
+    "test:lrpt": "node scripts/lrpt-test.mjs",
     "test:sweep": "node scripts/sweep-test.mjs",
     "test:orbit": "node scripts/orbit-test.mjs"
   },
