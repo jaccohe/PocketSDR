@@ -214,9 +214,22 @@
       <div id="sweepLabels" class="scale"></div>
       <div class="progress"><div id="sweepProgress"></div></div>
     </section>
+    <section id="sweepInfo" class="sweep-info" hidden>
+      <div class="sweep-info-text">
+        <strong id="sweepInfoName"></strong> <em id="sweepInfoNew" class="new-tag" hidden>nieuw</em>
+        <p id="sweepInfoText"></p>
+        <p id="sweepInfoMeta" class="hint"></p>
+      </div>
+      <button id="sweepAction" class="secondary" hidden></button>
+    </section>
     <section class="transport">
       <button id="sweepStart" class="primary">▶ Start sweep</button>
       <button id="listenHere" class="secondary" disabled>🎧 Luister hier</button>
+    </section>
+    <section class="sweep-top">
+      <h3>Sterkste signalen</h3>
+      <ol id="sweepTop" class="sweep-top-list"></ol>
+      <p id="sweepNewNote" class="hint"></p>
     </section>
     <section class="controls">
       <label>Bereik
@@ -230,7 +243,7 @@
       <label class="check"><input id="sweepPeak" type="checkbox"> Piek vasthouden (oranje lijn)</label>
     </section>
     <footer>
-      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,8 MHz over het bereik en plakt de stukken aan elkaar. Hij meet alleen wat in beeld is: zoom in en hij ververst dat stuk veel vaker. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek en kies <em>Luister hier</em>.</p>
+      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,8 MHz over het bereik en plakt de stukken aan elkaar. Hij meet alleen wat in beeld is: zoom in en hij ververst dat stuk veel vaker. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek: de app zegt wat het waarschijnlijk is en geeft een knop die erbij past, of kies <em>Luister hier</em>. Signalen die er bij de vorige sweep nog niet waren krijgen een groen <em>nieuw</em>-label.</p>
       <p class="hint">Zonder dongle (of op een iPhone) loopt de sweep over de demo-zenders.</p>
     </footer>
   </div>
@@ -346,15 +359,36 @@
 
     <div id="ismPanel" hidden>
       <p id="ismState" class="hint center"></p>
-      <div id="ismSensors" class="sensor-grid"></div>
-      <h2 class="sub" id="tpmsHead" hidden>🚗 Banden</h2>
-      <ul id="tpmsList" class="tpms-list"></ul>
-      <h2 class="sub" id="ismEventsHead" hidden>Knoppen en schakelaars</h2>
-      <ul id="ismEvents" class="msg-list"></ul>
-      <footer>
-        <p class="hint">Op 433,92 MHz zenden draadloze thermometers, deurbellen, afstandsbedieningen en lichtschakelaars. Herkend worden thermometers van het type Nexus, Rubicson, Prologue en Alecto (veel goedkope weerstations), knoppen en sensoren met EV1527 of PT2262, en KlikAanKlikUit. Tik op een thermometer om hem een naam te geven.</p>
-        <p class="hint">Ook de bandenspanningssensoren (TPMS) van auto's zenden hier, als de auto rijdt of net gestopt is: Renault/Dacia, Citroën/Peugeot, Hyundai/Kia en andere met VDO-sensoren, Ford, Toyota en Honda/Hyundai met TRW-sensoren. Je ziet de druk per band en de temperatuur.</p>
-      </footer>
+      <div id="ismSummary" class="ism-summary"></div>
+      <details class="ism-sec new" id="ismSecNew" data-sec="new" open hidden>
+        <summary><span id="ismNewTitle">🆕 Nieuw</span><span class="count" id="ismCntNew"></span></summary>
+        <ul id="ismNew" class="new-list"></ul>
+      </details>
+      <details class="ism-sec" id="ismSecSensors" data-sec="sensors" open hidden>
+        <summary><span>🌡 Thermometers en weer</span><span class="count" id="ismCntSensors"></span></summary>
+        <div id="ismSensors" class="sensor-grid"></div>
+      </details>
+      <details class="ism-sec" id="ismSecEvents" data-sec="events" open hidden>
+        <summary><span>🔘 Knoppen en schakelaars</span><span class="count" id="ismCntEvents"></span></summary>
+        <ul id="ismEvents" class="msg-list"></ul>
+      </details>
+      <details class="ism-sec" id="ismSecTyres" data-sec="tyres" hidden>
+        <summary><span>🚗 Banden van voorbijrijdende auto's</span><span class="count" id="ismCntTyres"></span></summary>
+        <ul id="tpmsList" class="tpms-list"></ul>
+      </details>
+      <details class="ism-sec" id="ismSecUnknown" data-sec="unknown" hidden>
+        <summary><span>❓ Nog niet herkend</span><span class="count" id="ismCntUnknown"></span></summary>
+        <p class="hint">Apparaten die de app (nog) niet kent, gegroepeerd op hun timing. Met 🔍 Analyseer zie je het signaal en welke bits veranderen; vanuit daar kun je het ook kopiëren voor een nieuwe decoder.</p>
+        <ul id="ismUnknown" class="msg-list"></ul>
+      </details>
+      <details class="ism-sec info">
+        <summary><span>ℹ️ Over 433 MHz</span></summary>
+        <p class="hint">Op 433,92 MHz zenden draadloze thermometers, deurbellen, afstandsbedieningen en lichtschakelaars. Herkend worden thermometers van Oregon Scientific, LaCrosse (ook TFA), Hideki (ook TFA, Cresta en Bresser 5CH, met regen- en windmeters), Auriol (Lidl), Globaltronics, Bresser 3CH, inFactory, Conrad, Kedsum, Nexus, Rubicson, Prologue en Alecto, knoppen en sensoren met EV1527 of PT2262, KlikAanKlikUit en GS 558-rookmelders.</p>
+        <p class="hint">Ook de bandenspanningssensoren (TPMS) van auto's zenden hier, als de auto rijdt of net gestopt is: Renault/Dacia, Citroën/Peugeot, Hyundai/Kia en andere met VDO-sensoren, Ford, Toyota en Honda/Hyundai met TRW-sensoren.</p>
+        <p class="hint">Weerstations met buitensensoren op 868 MHz (veel Alecto-, Bresser- en Fine Offset-modellen) hoort de app hier niet.</p>
+        <p class="hint">Alles blijft een week op dit toestel bewaard, ook als je de app sluit. Tik op een thermometer, regen- of windmeter of een band voor een grafiek van het verloop en om hem een naam te geven.</p>
+        <button id="ismClear" class="secondary small">🗑 Wis 433 MHz-geschiedenis</button>
+      </details>
     </div>
   </div>
 
@@ -375,6 +409,47 @@
     <button id="tabAlerts" role="tab" aria-selected="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Meldingen</button>
   </nav>
+
+  <dialog id="laDialog" class="sheet la">
+    <div class="sheet-head">
+      <h2 id="laTitle">Signaal</h2>
+      <button id="laClose" class="secondary" aria-label="Sluiten">✕</button>
+    </div>
+    <p id="laInfo" class="hint"></p>
+    <div id="laPackets" class="la-packets"></div>
+    <canvas id="laCanvas" class="la-canvas"></canvas>
+    <div class="row-buttons la-zoom">
+      <button id="laOut" class="secondary" aria-label="Uitzoomen">−</button>
+      <button id="laAll" class="secondary">Alles</button>
+      <button id="laIn" class="secondary" aria-label="Inzoomen">+</button>
+    </div>
+    <h3 id="laMsgHead" class="la-head" hidden>Berichten van dit apparaat</h3>
+    <div id="laMessages" class="la-messages"></div>
+    <p id="laMsgHint" class="hint"></p>
+    <h3 id="laLogHead" class="la-head" hidden>Tijdlijn (nieuwste boven, oranje = anders dan het bericht ervoor)</h3>
+    <div id="laLog" class="la-messages"></div>
+    <button id="laCopy" class="secondary small">📋 Kopieer voor analyse</button>
+  </dialog>
+
+  <dialog id="ismDialog" class="sheet">
+    <div class="sheet-head">
+      <h2 id="ismDlgTitle">Thermometer</h2>
+      <button id="ismDlgClose" class="secondary" aria-label="Sluiten">✕</button>
+    </div>
+    <div id="ismRange">
+      <button data-ms="21600000">6 uur</button>
+      <button data-ms="86400000">24 uur</button>
+      <button data-ms="604800000">7 dagen</button>
+    </div>
+    <canvas id="ismChart" class="ism-chart"></canvas>
+    <p id="ismDlgStats" class="ism-stats"></p>
+    <p id="ismDlgMeta" class="hint"></p>
+    <div class="row-buttons">
+      <button id="ismDlgSignal" class="secondary" hidden>🔍 Signaal</button>
+      <button id="ismDlgName" class="secondary">✏️ Naam geven</button>
+      <button id="ismDlgForget" class="secondary">Vergeten</button>
+    </div>
+  </dialog>
 
   <dialog id="recDialog" class="sheet">
     <div class="sheet-head">

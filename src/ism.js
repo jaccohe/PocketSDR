@@ -7,8 +7,9 @@
 // - EV1527 / PT2262: doorbells, PIR sensors, door contacts, cheap remotes.
 // - KlikAanKlikUit (new style): light switches and remotes.
 
-import { Channelizer } from './dsp.js';
+import { Channelizer, lowpass } from './dsp.js';
 import { TpmsDecoder } from './tpms.js';
+import { decodeMore, smokeGs558 } from './ism-protocols.js';
 
 export const ISM_FREQ = 433_920_000;
 export const ISM_RATE = 1_024_000;
@@ -16,6 +17,9 @@ export const ISM_RATE = 1_024_000;
 export const ISM_CENTER = ISM_FREQ - 300_000;
 
 const END_GAP_US = 20_000;
+const HISTORY_STEP = 2 * 60_000;
+export const HISTORY_AGE = 7 * 24 * 3600_000;
+const HISTORY_MAX = 5100;
 
 // ---------- Pulse detector ----------
 
@@ -28,6 +32,11 @@ export class PulseDetector {
     this.us = 1e6 / rate;
     this.onPacket = onPacket;
     this.minSamples = Math.max(1, Math.round(40 / this.us)); // shorter pulses are noise
+    // Envelope smoothing over about 8 µs, the same at every sample rate.
+    this.alpha = 1 - Math.exp(-this.us / 8);
+    // A pulse starts 3× (about 10 dB) above the noise. Real sensors outside
+    // or behind a wall are often not much stronger than that.
+    this.kon = 3;
     this.floor = 0;
     this.level = 0;
     this.high = false;
@@ -36,17 +45,18 @@ export class PulseDetector {
     this.gapFrom = 0; // when the last real pulse ended
     this.pulses = [];
     this.pulse = 0; // width of the last real pulse (samples), 0 = none yet
+    this.pulseStart = 0;
     this.peak = 0;
     this.avg = 0;
   }
 
   sample(a) {
-    this.avg += (a - this.avg) * 0.3;
+    this.avg += (a - this.avg) * this.alpha;
     a = this.avg;
     const t = ++this.t;
     if (this.floor === 0) this.floor = a || 1e-6;
     if (!this.high) this.floor += (a - this.floor) * 0.002;
-    const thr = Math.max(this.floor * 5, this.floor + (this.level - this.floor) * 0.3);
+    const thr = Math.max(this.floor * this.kon, this.floor + (this.level - this.floor) * 0.3);
     if (!this.high) {
       if (a > thr) {
         this.high = true;
@@ -61,12 +71,19 @@ export class PulseDetector {
     if (a > this.peak) this.peak = a;
     if (a >= thr * 0.7 && (t - this.edge) * this.us < 15000) return;
     this.high = false;
+    if (this.pulse && this.edge - this.gapFrom < this.minSamples) {
+      // A dip of a few µs inside a weak pulse: one pulse, not two.
+      this.pulse = t - this.pulseStart;
+      this.gapFrom = t;
+      return;
+    }
     const width = t - this.edge;
     if (width < this.minSamples) return; // a glitch: the gap goes on
     if (this.pulse) this.pulses.push([this.pulse * this.us, (this.edge - this.gapFrom) * this.us]);
     this.pulse = width;
+    this.pulseStart = this.edge;
     this.gapFrom = t;
-    this.level = this.level > this.floor * 5 ? this.level * 0.7 + this.peak * 0.3 : this.peak;
+    this.level = this.level > this.floor * this.kon ? this.level * 0.7 + this.peak * 0.3 : this.peak;
     if (this.pulses.length > 2000) this.flush();
   }
 
@@ -205,7 +222,7 @@ function thermometer(packet) {
     const hum = ((b[3] & 0x0f) << 4) | (b[4] >> 4);
     out.push({ kind: 'sensor', model: 'Nexus', id, channel, battery, temperature, humidity: hum > 0 && hum <= 100 ? hum : null });
   }
-  return out.length ? out : slowThermometer(packet);
+  return out;
 }
 
 /** EV1527 / PT2262: short pulse + long gap = 0, long pulse + short gap = 1. */
@@ -286,8 +303,97 @@ function kaku(packet) {
 export function decodePacket(packet) {
   const t = thermometer(packet);
   if (t.length) return t;
+  const more = decodeMore(packet);
+  if (more.length) return more;
+  const slow = slowThermometer(packet);
+  if (slow.length) return slow;
   const b = kaku(packet) ?? ev1527(packet);
-  return b ? [b] : [];
+  return b ? [b] : smokeGs558(packet);
+}
+
+// ---------- Unknown devices ----------
+
+/** The typical widths (µs) in a list: groups of values within 30% of each other. */
+function clusters(xs) {
+  const s = [...xs].sort((a, b) => a - b);
+  const groups = [];
+  let g = [];
+  for (const x of s) {
+    if (g.length && x > g[g.length - 1] * 1.3) {
+      groups.push(g);
+      g = [];
+    }
+    g.push(x);
+  }
+  if (g.length) groups.push(g);
+  const min = Math.max(2, xs.length * 0.08);
+  return groups.filter((c) => c.length >= min).map((c) => Math.round(median(c) / 10) * 10).slice(0, 3);
+}
+
+/**
+ * What a packet looks like, for devices the app doesn't know: the typical
+ * pulse and gap widths and how many pulses it has. Packets of one device
+ * get the same key, so they can be counted together.
+ */
+export function fingerprint(packet) {
+  const pulses = clusters(packet.map((p) => p[0]));
+  const gaps = clusters(packet.slice(0, -1).map((p) => p[1]).filter((g) => g < 12_000));
+  if (!pulses.length || !gaps.length) return null;
+  const bin = (v) => Math.round(Math.log(v) / Math.log(1.25));
+  const n = packet.length;
+  const size = n < 16 ? 0 : n < 40 ? 1 : n < 100 ? 2 : 3;
+  return { key: `${pulses.map(bin).join(',')}/${gaps.map(bin).join(',')}/${size}`, pulses, gaps, n };
+}
+
+/**
+ * A guess at the bits of an unknown packet. With two pulse widths: pulse
+ * width coding (long pulse = 1). Else with two gap widths: pulse distance
+ * coding (long gap = 1). A gap well above the longest data gap starts a new
+ * row. Returns the rows, most frequent first: { bits, hex, count, coding }.
+ */
+export function guessBits(packet, f = fingerprint(packet)) {
+  if (!f) return [];
+  let coding;
+  let bit;
+  if (f.pulses.length >= 2) {
+    const mid = (f.pulses[0] + f.pulses[1]) / 2;
+    coding = 'pulsbreedte';
+    bit = (p) => (p[0] > mid ? 1 : 0);
+  } else if (f.gaps.length >= 2) {
+    const mid = (f.gaps[0] + f.gaps[1]) / 2;
+    coding = 'pauzelengte';
+    bit = (p) => (p[1] > mid ? 1 : 0);
+  } else return [];
+  const brk = Math.max(...f.gaps) * 1.6;
+  const rows = [];
+  let row = '';
+  packet.forEach((p, i) => {
+    // In pulse distance coding the gap after the last pulse of a row is the break, not a bit.
+    if (coding === 'pulsbreedte' || p[1] <= brk) row += bit(p);
+    if (p[1] > brk || i === packet.length - 1) {
+      if (row.length >= 8) rows.push(row);
+      row = '';
+    }
+  });
+  const counts = new Map();
+  for (const r of rows) counts.set(r, (counts.get(r) ?? 0) + 1);
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+    .slice(0, 3)
+    .map(([bits, count]) => {
+      let hex = '';
+      for (let i = 0; i < bits.length; i += 4) hex += parseInt(bits.slice(i, i + 4).padEnd(4, '0'), 2).toString(16).toUpperCase();
+      return { bits, hex, count, coding };
+    });
+}
+
+const near = (a, b) => Math.abs(a - b) <= 0.2 * Math.max(a, b);
+/** Two fingerprints from one device: shortest pulse and gap alike, and every width of one found in the other. */
+export function sameDevice(a, b) {
+  if (!near(a.pulses[0], b.pulses[0]) || !near(a.gaps[0], b.gaps[0])) return false;
+  if (Math.max(a.n, b.n) > 2.5 * Math.min(a.n, b.n)) return false;
+  const sub = (x, y) => x.every((v) => y.some((w) => near(v, w)));
+  return (sub(a.pulses, b.pulses) || sub(b.pulses, a.pulses)) && (sub(a.gaps, b.gaps) || sub(b.gaps, a.gaps));
 }
 
 // ---------- Receiver ----------
@@ -297,8 +403,9 @@ export class IsmReceiver {
     this.active = false;
     this.rate = 0;
     this.offset = ISM_FREQ - ISM_CENTER;
-    this.decim = 4;
+    this.decim = 2;
     this.devices = new Map(); // key -> device
+    this.unknown = new Map(); // fingerprint key -> { pulses, gaps, n, count, seen, first }
     this.onDevice = null; // (device, isNew) => void
     this.onUnknown = null; // (packet) => void
     this.stats = { packets: 0, decoded: 0 };
@@ -313,6 +420,7 @@ export class IsmReceiver {
   start() {
     this.active = true;
     this.chan = null;
+    this.since = Date.now(); // what is first heard after this counts as new
   }
 
   stop() {
@@ -328,17 +436,45 @@ export class IsmReceiver {
 
   setup() {
     if (this.decim > 1) {
-      this.chan = new Channelizer(this.rate, this.offset, this.decim, 110_000, 15);
+      this.chan = new Channelizer(this.rate, this.offset, this.decim, 200_000, 15);
       this.det = new PulseDetector(this.chan.outRate, (p) => this.packet(p));
     } else {
       this.chan = 'direct';
       this.det = new PulseDetector(this.rate, (p) => this.packet(p));
     }
-    // Tyre pressure sensors (FSK) on the same channel.
-    this.tpms = new TpmsDecoder(this.chan === 'direct' ? this.rate : this.chan.outRate, (r) => this.device({ kind: 'tpms', ...r }));
+    // Tyre pressure sensors (FSK) on the same channel. They keep their
+    // frequency well, so they get a narrower channel (half the rate, ±110 kHz)
+    // with less noise than the wide one for the cheap OOK sensors.
+    const narrow = this.chan !== 'direct' && this.chan.outRate > 300_000;
+    const tpmsRate = this.chan === 'direct' ? this.rate : this.chan.outRate / (narrow ? 2 : 1);
+    this.tpms = new TpmsDecoder(tpmsRate, (r) => this.device({ kind: 'tpms', ...r }));
+    let half = null;
+    if (narrow) {
+      const h = lowpass(this.chan.outRate, 110_000, 15);
+      const bi = new Float32Array(h.length);
+      const bq = new Float32Array(h.length);
+      let pos = 0;
+      let odd = false;
+      half = (i, q) => {
+        bi[pos] = i;
+        bq[pos] = q;
+        if (++pos === h.length) pos = 0;
+        odd = !odd;
+        if (odd) return;
+        let si = 0;
+        let sq = 0;
+        for (let j = 0, p = pos; j < h.length; j++) {
+          si += bi[p] * h[j];
+          sq += bq[p] * h[j];
+          if (++p === h.length) p = 0;
+        }
+        this.tpms.sample(si, sq);
+      };
+    }
     this.out = (i, q) => {
       this.det.sample(Math.sqrt(i * i + q * q));
-      this.tpms.sample(i, q);
+      if (half) half(i, q);
+      else this.tpms.sample(i, q);
     };
   }
 
@@ -361,9 +497,70 @@ export class IsmReceiver {
 
   packet(p) {
     this.stats.packets++;
+    this.lastPacket = p;
     const found = decodePacket(p);
-    if (!found.length) this.onUnknown?.(p);
+    if (!found.length) {
+      this.addUnknown(p);
+      this.onUnknown?.(p);
+    }
     for (const d of found) this.device(d);
+    this.lastPacket = null;
+  }
+
+  addUnknown(p) {
+    const f = fingerprint(p);
+    if (!f) return;
+    const now = Date.now();
+    // The same device can look a little different from message to message
+    // (a row of only zeros has no long gaps), so match on similar timing.
+    let u = this.unknown.get(f.key) ?? [...this.unknown.values()].find((x) => sameDevice(x, f));
+    if (u && now - u.seen < 1000) {
+      // One press or one transmission repeats itself; count it once per second.
+      u.seen = now;
+      return;
+    }
+    const g = u && u.gaps.length >= f.gaps.length && u.pulses.length >= f.pulses.length ? { pulses: u.pulses, gaps: u.gaps } : { pulses: f.pulses, gaps: f.gaps };
+    const key = u?.key ?? f.key;
+    const rows = guessBits(p, { ...f, ...g });
+    // Keep the last few packets, to show them in the logic analyzer and to copy them.
+    const packets = [...(u?.packets ?? []), { t: now, p: p.map(([a, b]) => [Math.round(a), Math.round(b)]) }].slice(-5);
+    // The different messages of this device: what changes between them?
+    const messages = [...(u?.messages ?? [])];
+    if (rows.length) {
+      const m = messages.find((x) => x.bits === rows[0].bits);
+      if (m) {
+        m.count++;
+        m.last = now;
+      } else messages.push({ bits: rows[0].bits, hex: rows[0].hex, count: 1, first: now, last: now });
+      messages.sort((a, b) => b.last - a.last);
+      messages.length = Math.min(messages.length, 30);
+    }
+    // Every message in order of arrival, kept between visits: patterns over time
+    // (a counter, a temperature that follows the day) show up there.
+    const log = [...(u?.log ?? [])];
+    if (rows.length) log.push([now, rows[0].bits]);
+    if (log.length > 300) log.splice(0, log.length - 300);
+    this.unknown.set(key, { ...g, key, n: f.n, count: (u?.count ?? 0) + 1, seen: now, first: u?.first ?? now, packets, rows, messages, log });
+    if (this.unknown.size > 60) {
+      const oldest = [...this.unknown.values()].sort((a, b) => a.seen - b.seen)[0];
+      this.unknown.delete(oldest.key);
+    }
+  }
+
+  /** Everything worth keeping between visits (see restore). */
+  snapshot() {
+    return {
+      devices: [...this.devices.values()].map(({ packet, ...d }) => d),
+      // Two packets per unknown device are enough to look at later; they are large.
+      unknown: [...this.unknown.values()].filter((u) => u.count >= 2).map((u) => ({ ...u, packets: (u.packets ?? []).slice(-2) })),
+    };
+  }
+
+  /** Devices from an earlier visit; those not heard for a week are dropped. */
+  restore(snap) {
+    const now = Date.now();
+    for (const d of snap?.devices ?? []) if (d?.key && now - d.seen < HISTORY_AGE) this.devices.set(d.key, d);
+    for (const u of snap?.unknown ?? []) if (u?.key && now - u.seen < 2 * 24 * 3600_000) this.unknown.set(u.key, u);
   }
 
   device(d) {
@@ -378,6 +575,23 @@ export class IsmReceiver {
       return;
     }
     dev = { ...dev, ...d, key, seen: now, count: (dev?.count ?? 0) + 1, first: dev?.first ?? now };
+    // The signal itself, for the logic analyzer (not saved between visits).
+    if (this.lastPacket) dev.packet = { t: now, p: this.lastPacket.map(([a, b]) => [Math.round(a), Math.round(b)]) };
+    const point = d.kind === 'sensor' && d.temperature !== undefined
+      ? [now, d.temperature, d.humidity ?? null, d.wind ?? null]
+      : d.kind === 'sensor' && d.rain !== undefined
+        ? [now, d.rain, null]
+      : d.kind === 'tpms' && d.kpa !== undefined
+        ? [now, Math.round(d.kpa) / 100, d.temp ?? null] // bar, °C
+        : null;
+    if (point) {
+      // History: one point per 2 minutes for thermometers (they repeat
+      // themselves), per minute for tyres (a car drives past); a week long.
+      const h = (dev.history ??= []);
+      const last = h[h.length - 1];
+      if (!last || now - last[0] >= (d.kind === 'tpms' ? 60_000 : HISTORY_STEP)) h.push(point);
+      while (h.length && (h.length > HISTORY_MAX || now - h[0][0] > HISTORY_AGE)) h.shift();
+    }
     this.devices.set(key, dev);
     this.onDevice?.(dev, isNew);
   }
@@ -402,6 +616,19 @@ function nexusPacket(id, channel, temp, hum) {
   for (let r = 0; r < 12; r++) {
     for (const b of bits) out.push([500, b ? 2000 : 1000]);
     out.push([500, 4000]);
+  }
+  out[out.length - 1][1] = 30000;
+  return out;
+}
+
+/** A thermometer the app doesn't know (for the demo of 'Nog niet herkend'). */
+function unknownPacket(seed) {
+  const bits = [];
+  for (let i = 0; i < 37; i++) bits.push(i < 12 ? (0xa5c >> (11 - i)) & 1 : (seed >> (i % 8)) & 1);
+  const out = [];
+  for (let r = 0; r < 6; r++) {
+    for (const b of bits) out.push([540, b ? 4410 : 2200]);
+    out.push([540, 9000]);
   }
   out[out.length - 1][1] = 30000;
   return out;
@@ -437,6 +664,7 @@ export function ismDemo(amplitude = 0.2) {
       const t = nextSensor / rate;
       let p;
       if (k % 5 === 4) p = ev1527Packet(0x5a3c18);
+      else if (k % 10 === 2) p = unknownPacket(Math.round(t));
       else if (k % 2) p = nexusPacket(83, 2, 7.5 + Math.sin(t / 60) * 2, 82);
       else p = nexusPacket(181, 1, 19.4 + Math.sin(t / 90), 54);
       let s = nextSensor;
