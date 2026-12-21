@@ -176,30 +176,60 @@ export class SstvDecoder {
 
   // ---------- VIS code ----------
 
+  /**
+   * How much the blocks from..to look like one steady tone of `hz`: 1 is that
+   * tone, noise near 0. Unlike the average frequency this isn't pulled
+   * towards the middle by noise.
+   */
+  toneShare(from, to, hz) {
+    const w = (-2 * Math.PI * (hz - 1200)) / BRATE;
+    const dc = Math.cos(w);
+    const ds = Math.sin(w);
+    let c = 1;
+    let s = 0;
+    let re = 0;
+    let im = 0;
+    let p = 0;
+    for (let n = from - this.pw.base; n < to - this.pw.base; n++) {
+      const x = this.sr.a[n];
+      const y = this.si.a[n];
+      re += x * c - y * s;
+      im += x * s + y * c;
+      p += this.pw.a[n];
+      const t = c * dc - s * ds;
+      s = c * ds + s * dc;
+      c = t;
+    }
+    return p > 0 ? (re * re + im * im) / (p * (to - from) * B) : 0;
+  }
+
   lookForVis(now) {
     const SLOT = 90; // 30 ms
     const start = now - 10 * SLOT;
     let found = null;
-    if (start - 100 * 3 >= this.pw.base) {
-      const slot = (k) => this.hz(start + k * SLOT + 12, start + (k + 1) * SLOT - 12);
-      const s0 = slot(0);
-      const s9 = Math.abs(s0 - 1200) < 90 ? slot(9) : 0;
-      if (Math.abs(s9 - 1200) < 90) {
-        const lead = this.hz(start - 270, start - 15);
-        let err = Math.abs(s0 - 1200) + Math.abs(s9 - 1200) + Math.abs(lead - 1900) * 2;
-        if (Math.abs(lead - 1900) < 70) {
-          let code = 0;
-          let ones = 0;
-          for (let k = 0; k < 8; k++) {
-            const f = slot(k + 1);
-            const bit = f < 1200 ? 1 : 0;
-            err += Math.abs(f - (bit ? 1100 : 1300));
-            ones += bit;
-            if (k < 7) code |= bit << k;
-          }
-          const mode = ones % 2 === 0 ? modeByVis(code) : null;
-          if (mode && err / 12 < 45) found = { mode, err, at: now };
+    if (start - 9 * SLOT >= this.pw.base) {
+      const share = (k, hz) => this.toneShare(start + k * SLOT, start + (k + 1) * SLOT, hz);
+      const s0 = share(0, 1200);
+      const s9 = s0 > 0.2 ? share(9, 1200) : 0;
+      if (s9 > 0.2) {
+        let lead = 0;
+        for (let k = 1; k <= 8; k++) lead += share(-k, 1900) / 8;
+        let score = s0 + s9 + lead;
+        let code = 0;
+        let ones = 0;
+        let clear = lead > 0.2;
+        for (let k = 0; clear && k < 8; k++) {
+          const one = share(k + 1, 1100);
+          const zero = share(k + 1, 1300);
+          const bit = one > zero ? 1 : 0;
+          const top = Math.max(one, zero);
+          clear = top > 0.12 && top > 2 * Math.min(one, zero);
+          score += top;
+          ones += bit;
+          if (k < 7) code |= bit << k;
         }
+        const mode = clear && ones % 2 === 0 ? modeByVis(code) : null;
+        if (mode) found = { mode, err: -score, at: now };
       }
     }
     if (found && (!this.cand || found.err < this.cand.err)) this.cand = found;
@@ -277,7 +307,10 @@ export class SstvDecoder {
     const lo = Math.max(this.pw.base, this.idleFrom);
     for (let misses = 0, u = t - T; u >= lo + 1 && misses < 4; u -= T) {
       const { m } = this.syncTrack(Math.round(u) - 1, Math.round(u) + 2, len);
-      if (Math.max(...m) > 0.25) {
+      const top = Math.max(...m);
+      // The VIS code has 1200 Hz too, but longer than a sync pulse: not a line.
+      const after = this.syncTrack(Math.round(u) + len, Math.round(u) + len + 1, len).m[0] ?? 0;
+      if (top > 0.25 && after < top / 2) {
         t = u;
         misses = 0;
       } else misses++;

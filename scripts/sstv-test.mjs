@@ -96,7 +96,7 @@ if (want('heavy noise')) {
   const got = decode(audioOf(sstvParts(r36, pic), { noise: 0.7 }));
   if (process.env.OUT) savePpm(`${process.env.OUT}/noise.ppm`, got[0]);
   const d = got[0] ? difference(got[0], pic) : 999;
-  check('Robot 36 in heavy noise', got.length === 1 && got[0].vis && d < 50, `diff ${d.toFixed(1)}`);
+  check('Robot 36 in heavy noise', got.length === 1 && got[0].vis && d < 45, `diff ${d.toFixed(1)}`);
 }
 for (const name of ['Robot 36', 'PD 120', 'PD 180', 'Martin M1', 'Scottie S1']) {
   if (!want(`halfway ${name}`)) continue;
