@@ -178,10 +178,63 @@ export class VoiceMeter {
   }
 }
 
+/** Gains for telling a copy from a real station, see isCopy(). */
+export const PROBE_HIGH = 40;
+export const PROBE_LOW = 28;
+
+/** Mean power around `offset` in a block of samples, about 8 kHz wide. */
+function narrowPower(I, Q, offset, rate) {
+  const D = Math.round(rate / 8000);
+  const w = (-2 * Math.PI * offset) / rate;
+  const c = Math.cos(w);
+  const s = Math.sin(w);
+  let re = 1;
+  let im = 0;
+  let a = 0;
+  let b = 0;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < I.length; i++) {
+    a += I[i] * re - Q[i] * im;
+    b += I[i] * im + Q[i] * re;
+    const t = re * c - im * s;
+    im = re * s + im * c;
+    re = t;
+    if ((i + 1) % D === 0) {
+      sum += (a * a + b * b) / (D * D);
+      count++;
+      a = 0;
+      b = 0;
+    }
+  }
+  return sum / Math.max(1, count);
+}
+
+/**
+ * A strong transmitter close by overloads the dongle and then also appears on
+ * frequencies where nobody transmits. Such a copy is made inside the dongle:
+ * with less gain it drops two or three times as fast as a real station.
+ *
+ * Takes three measurements { p, n } in dB (signal and noise beside it): with
+ * high, low and again high gain. Returns true (copy), false (real) or null
+ * when it can't be told: too weak, or the transmission stopped meanwhile.
+ */
+export function isCopy(high, low, again, step = PROBE_HIGH - PROBE_LOW) {
+  if (!high || !low || !again) return null;
+  if (high.p - high.n < 8 || Math.abs(high.p - again.p) > 4) return null;
+  const expected = (high.p + again.p) / 2 - step; // where a real station would be
+  // The gain steps of the tuner are not exact: a few dB either way says nothing.
+  if (expected - low.n < 6) return null;
+  const extra = expected - low.p;
+  if (extra > 7) return true;
+  return extra < 4 ? false : null;
+}
+
 export class AirScanner extends ChannelScanner {
   constructor() {
     super();
     this.running = false;
+    this.probe = null;
     this.freqs = []; // [{ hz, kind, on, fav, ... }]: everything known here, also what is off
     this.byHz = new Map();
     this.blocks = [];
@@ -299,7 +352,55 @@ export class AirScanner extends ChannelScanner {
     return b;
   }
 
+  /**
+   * Measures the power on `hz` in the coming blocks at `center`: { p, n } in dB,
+   * or null if none arrive. The scan itself waits meanwhile.
+   */
+  measure(hz, center, timeoutMs = 2000) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.probe = null;
+        resolve(null);
+      }, timeoutMs);
+      this.probe = {
+        hz,
+        center,
+        skip: 4, // transfers from before the gain changed
+        p: [],
+        n: [],
+        done: (v) => {
+          clearTimeout(timer);
+          this.probe = null;
+          resolve(v);
+        },
+      };
+    });
+  }
+
+  probeBlock(block) {
+    const m = this.probe;
+    if (block.frequency !== m.center || m.skip-- > 0) return;
+    const at = (d) => narrowPower(block.I, block.Q, m.hz - m.center + d, AIRSCAN_RATE);
+    m.p.push(at(0));
+    // The quietest places next to it are the noise.
+    m.n.push([-45_000, -33_000, -21_000, 21_000, 33_000, 45_000].map(at).sort((a, b) => a - b)[2]);
+    if (m.p.length < 7) return;
+    const db = (list) => 10 * Math.log10(list.reduce((a, b) => a + b, 0) / list.length + 1e-20);
+    m.done({ p: db(m.p), n: db(m.n) });
+  }
+
+  /** After a pause of the scan: carry on as if nothing happened. */
+  resume() {
+    this.lastHeard = this.clock();
+    this.settleUntil = this.clock() + SETTLE;
+    this.skipBlocks = 3;
+  }
+
   receiveSamples(block) {
+    if (this.probe) {
+      this.probeBlock(block);
+      return;
+    }
     if (!this.active || block.frequency !== this.center) return;
     if (this.skipBlocks > 0) {
       this.skipBlocks--;

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SteadyWatch, channelHz, channelText, guessName, matches, nearby, readAirports, KINDS } from '../src/airband.js';
-import { AirScanner, AIRSCAN_RATE, DISCOVERY, VoiceMeter, groupBlocks } from '../src/airscan.js';
+import { AirScanner, AIRSCAN_RATE, DISCOVERY, PROBE_HIGH, PROBE_LOW, VoiceMeter, isCopy, groupBlocks } from '../src/airscan.js';
 
 // ---------- Channel names ----------
 assert.equal(channelHz(118.705), 118_700_000);
@@ -42,6 +42,8 @@ assert.equal(guess(129.735).name, 'Maastricht Radar (Jever)');
 assert.match(guess(129.735).note, /^geschat, \d+ km/);
 assert.equal(guess(127.86).name, 'Onbekend gesprek', 'the only match is a small airfield 300 km away');
 assert.deepEqual(guess(125.05, true), { name: 'Groningen Eelde ATIS?', note: 'lijkt een kopie' });
+assert.equal(guessName(airports, channelHz(125.05), eelde, true, false).name, 'ATIS', 'measured: not a copy');
+assert.equal(guessName(airports, channelHz(129.735), eelde, false, true).name, 'Kopie', 'a copy is not the station that belongs there');
 assert.equal(guessName(airports, channelHz(132.38), { lat: 53.05, lon: 8.8 }, true).name, 'Bremen ATIS');
 assert.ok(matches(airports, channelHz(132.38), { lat: 53.05, lon: 8.8 }).length === 0, 'conversations are never an ATIS');
 {
@@ -147,6 +149,35 @@ for (const [name, audio, want] of [['speech', speech, true], ['tone', tone, fals
     }
     assert.equal(m.voice, want, `${name} at ${amp}`);
   }
+}
+
+// ---------- Copies made inside an overloaded dongle ----------
+{
+  const s = new AirScanner();
+  // Amplitudes at 40 dB gain; `order` 1 is a real station, 2 and 3 are mixing products.
+  const probe = async (amp, order, stops = false) => {
+    const got = [];
+    time = 0;
+    for (const gain of [PROBE_HIGH, PROBE_LOW, PROBE_HIGH]) {
+      const g = 10 ** ((gain - PROBE_HIGH) / 20);
+      const m = s.measure(125.05e6, 125.3e6);
+      while (s.probe) {
+        const on = !stops || got.length === 0;
+        const b = samples(125.3e6, [{ hz: 125.05e6, amp: (amp * g ** order) / g, audio: speech, when: () => on }]);
+        for (const x of [b.I, b.Q]) for (let i = 0; i < x.length; i++) x[i] *= g;
+        s.receiveSamples(b);
+        time += N / AIRSCAN_RATE;
+      }
+      got.push(await m);
+    }
+    if (process.env.V) console.log(order, amp, got);
+    return isCopy(...got);
+  };
+  assert.equal(await probe(0.4, 1), false, 'real station');
+  assert.equal(await probe(0.4, 2), true, 'second order');
+  assert.equal(await probe(0.4, 3), true, 'third order');
+  assert.equal(await probe(0.015, 3), null, 'too weak to tell');
+  assert.equal(await probe(0.4, 1, true), null, 'stopped talking halfway: not a copy');
 }
 
 const list = () => [

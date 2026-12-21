@@ -38,6 +38,7 @@ export const KINDS = {
   fis: { label: 'Informatie', plural: 'Vluchtinfo', icon: 'ℹ️' },
   atis: { label: 'ATIS', plural: 'ATIS', icon: '🔁', off: true },
   misc: { label: 'Overig', plural: 'Overig', icon: '📻' },
+  copy: { label: 'Kopie', plural: 'Kopieën', icon: '👻', off: true },
   unknown: { label: 'Onbekend', plural: 'Ontdekt', icon: '❓' },
 };
 
@@ -137,17 +138,19 @@ export function matches(airports, hz, pos, steady = false) {
  * near a strong ATIS is most likely a copy of that one: a transmitter close by
  * overloads the dongle and then shows up on frequencies where nobody transmits.
  */
-export function guessName(airports, hz, pos, steady = false) {
-  const m = matches(airports, hz, pos, steady)[0];
+export function guessName(airports, hz, pos, steady = false, copy = undefined) {
+  const m = copy ? null : matches(airports, hz, pos, steady)[0];
   if (m) return { name: m.name, note: `geschat, ${Math.round(m.km)} km ${m.bearing}` };
+  if (copy && !steady) return { name: 'Kopie', note: 'van een sterke zender dichtbij' };
   if (!steady) return { name: 'Onbekend gesprek', note: '' };
   let near = null;
-  for (const a of pos ? airports : []) {
+  // Measured and not a copy: then don't suggest that it is one.
+  for (const a of pos && copy !== false ? airports : []) {
     const km = distanceKm(pos, a);
     const f = a.freqs.find((x) => x.kind === 'atis');
     if (f && km <= COPY_KM && (!near || km < near.km)) near = { km, name: f.name };
   }
-  return near ? { name: `${near.name}?`, note: 'lijkt een kopie' } : { name: 'ATIS', note: 'plaats onbekend' };
+  return near ? { name: `${near.name}?`, note: copy ? 'kopie' : 'lijkt een kopie' } : { name: 'ATIS', note: 'plaats onbekend' };
 }
 
 /**

@@ -635,3 +635,6 @@ footer { padding: 1rem; }
 
 #fsNameDialog .check { display: block; margin: .8rem 0; font-size: .9rem; }
 #fsNameDialog .primary { flex: 1; }
+.fs-strong { display: flex; align-items: center; gap: .7rem; margin: .6rem 1rem; padding: .6rem .8rem; border: 1px solid #6b5a1e; border-radius: .7rem; background: #2a2412; font-size: .82rem; }
+.fs-strong p { flex: 1; margin: 0; }
+.fs-strong button { flex: none; max-width: 7.5rem; padding: .5rem .7rem; font-size: .82rem; }

@@ -11,7 +11,7 @@ import { Scope } from './scope.js';
 import { Sweeper, SweepView, SWEEP_RATE, HOP_HZ, BANDS, guessMode, channelAt } from './sweep.js';
 import { identify } from './sweep-id.js';
 import { ChannelScanner, PLANS, MODE_BW, planTuning, channelName } from './scanner.js';
-import { AirScanner, AIRSCAN_RATE } from './airscan.js';
+import { AirScanner, AIRSCAN_RATE, PROBE_HIGH, PROBE_LOW, isCopy, pickCenter } from './airscan.js';
 import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.js';
 import { DigitalReceiver, VoicePlayer } from './digital/receiver.js';
 import { AmbeDecoder } from './digital/ambe.js';
@@ -302,7 +302,7 @@ async function buildRadio(useDemo) {
 
 /** The gain for listening. Measuring signal strength needs a fixed one. */
 async function applyGain() {
-  const gain = !settings.autoGain ? settings.gain : app.strength.active ? app.strength.gain : null;
+  const gain = flight.active && Number.isFinite(settings.airscan?.gain) ? settings.airscan.gain : !settings.autoGain ? settings.gain : app.strength.active ? app.strength.gain : null;
   await radio?.setGain(gain);
   app.strength.meter.setGain(gain);
 }
@@ -667,7 +667,11 @@ const flight = {
   hopping: false, // looking at 1090 MHz for a moment
   lastHop: 0,
   prevMode: null,
+  probing: false,
   onChange: null,
+  pickProbe: null, // (idle) => hz to check for being a copy, or null
+  onProbe: null, // (hz, verdict) => void, see isCopy()
+  applyGain: () => applyGain(),
   /** Text for the chip in the header. */
   label() {
     const c = airScanner.channel;
@@ -706,6 +710,7 @@ async function startFlight() {
   flight.lastHop = Date.now();
   flight.active = true;
   airScanner.begin();
+  await applyGain();
   setStatus(demo ? 'Demo-scan (geen hardware)' : 'Scannen');
   flight.onChange?.();
   updateNow();
@@ -717,6 +722,7 @@ function endFlight() {
   if (!flight.active) return;
   flight.active = false;
   airScanner.stop();
+  applyGain();
   if (demodulator) {
     demodulator.setFrequencyOffset(0);
     if (flight.prevMode) demodulator.setMode(flight.prevMode);
@@ -733,7 +739,7 @@ async function stopFlight() {
 }
 
 function applyFlightVolume() {
-  demodulator?.setVolume(airScanner.talking && !flight.hopping ? settings.volume / 100 : 0);
+  demodulator?.setVolume(airScanner.talking && !flight.hopping && !flight.probing ? settings.volume / 100 : 0);
 }
 
 airScanner.onChange = () => {
@@ -765,12 +771,43 @@ async function flightHop(back) {
   }
 }
 
+/** Is `hz` a station, or a copy of a strong one? Takes about a second. */
+async function flightProbe(hz) {
+  const here = airScanner.active && airScanner.channel?.hz === hz;
+  const center = here ? airScanner.center : pickCenter([hz]);
+  const got = [];
+  flight.probing = true;
+  applyFlightVolume();
+  try {
+    if (!here) {
+      airScanner.active = false;
+      await radio.setFrequency(center);
+    }
+    for (const gain of [PROBE_HIGH, PROBE_LOW, PROBE_HIGH]) {
+      if (!flight.active) break;
+      await radio.setGain(gain);
+      got.push(await airScanner.measure(hz, center));
+    }
+  } finally {
+    if (radio?.isPlaying()) await applyGain();
+    flight.probing = false;
+    airScanner.resume();
+    applyFlightVolume();
+  }
+  if (flight.active) flight.onProbe?.(hz, isCopy(...got));
+}
+
 setInterval(async () => {
   if (!flight.active || flight.retuning || flight.hopping || restarting || !radio?.isPlaying()) return;
-  const block = airScanner.next();
-  if (!block) return;
+  // The simulated dongle has no overload to test for.
+  const now = demo ? null : flight.pickProbe?.(false) ?? null;
+  const block = now === null ? airScanner.next() : null;
+  if (!block && now === null) return;
   flight.retuning = true;
   try {
+    const hz = now ?? (demo ? null : flight.pickProbe?.(true) ?? null);
+    if (hz !== null) await flightProbe(hz);
+    if (!block) return;
     if (settings.airscan?.hop && airScanner.pinHz === null && Date.now() - flight.lastHop > FLIGHT_HOP_EVERY) await flightHop(block.center);
     if (!flight.active) return;
     demodulator.setVolume(0);
