@@ -2301,11 +2301,11 @@ function frame() {
     const fill = (specBuf[4] + specBuf[n - 4]) / 2;
     for (let i = -3; i <= 3; i++) specBuf[(i + n) % n] = fill;
     // Rotate so the frequency you listen to is in the middle; bins the dongle
-    // doesn't see (beyond its edge) get the noise level.
+    // doesn't see (beyond its edge) are NaN, which the scope draws as blank.
     const half = n / 2;
     for (let j = 0; j < n; j++) {
       const k = j - half + rxShiftBins; // bin relative to the dongle's centre
-      shifted[j] = k >= -half && k < half ? specBuf[(k + n) % n] : fill;
+      shifted[j] = k >= -half && k < half ? specBuf[(k + n) % n] : NaN;
     }
     scope.draw(shifted);
   }

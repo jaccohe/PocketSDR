@@ -193,14 +193,21 @@ export class Scope {
 
   draw(db) {
     const n = db.length;
-    for (let i = 0; i < n; i++) if (!Number.isFinite(db[i])) db[i] = -200;
+    // NaN marks bins the dongle doesn't see (the edge beyond its band): they
+    // are left out of the noise floor and drawn as a plain dark strip.
+    if (!this.blank || this.blank.length !== n) this.blank = new Uint8Array(n);
+    const blank = this.blank;
+    for (let i = 0; i < n; i++) {
+      blank[i] = Number.isNaN(db[i]) ? 1 : 0;
+      if (!Number.isFinite(db[i])) db[i] = -200;
+    }
     if (!this.smoothed || this.smoothed.length !== n) this.smoothed = Float32Array.from(db);
     const s = this.smoothed;
     for (let i = 0; i < n; i++) s[i] = Number.isFinite(s[i]) ? s[i] * 0.6 + db[i] * 0.4 : db[i];
 
     // Noise floor estimate: 20th percentile of the bins, slowly tracked.
-    const sorted = Float32Array.from(db).sort();
-    const p20 = sorted[Math.floor(n * 0.2)];
+    const sorted = Float32Array.from(db.filter((_, i) => !blank[i])).sort();
+    const p20 = sorted[Math.floor(sorted.length * 0.2)];
     if (Number.isFinite(p20)) this.floor = this.floor === null ? p20 : this.floor * 0.95 + p20 * 0.05;
     const MIN_DB = (this.floor ?? 0) - 10;
     const MAX_DB = MIN_DB + RANGE_DB;
@@ -254,6 +261,13 @@ export class Scope {
       const b = Math.max(a + 1, Math.floor(b0 + ((x + 1) / fw) * bn));
       let m = -Infinity;
       for (let i = a; i < b && i < n; i++) m = Math.max(m, db[i]);
+      if (blank[a]) {
+        px[x * 4] = 10;
+        px[x * 4 + 1] = 12;
+        px[x * 4 + 2] = 18;
+        px[x * 4 + 3] = 255;
+        continue;
+      }
       const t = Math.max(0, Math.min(1, (m - MIN_DB) / (MAX_DB - MIN_DB)));
       const k = Math.round(t * 255) * 3;
       px[x * 4] = this.lut[k];
