@@ -438,9 +438,11 @@ export function bindMapTab(app) {
     updateButton();
     render();
   });
-  $('locate').addEventListener('click', () => {
+  /** Asks for the location and keeps it in settings.home; true when it worked. */
+  app.locate = () => new Promise((resolve) => {
     if (!('geolocation' in navigator)) {
       app.setStatus('Locatie is niet beschikbaar in deze browser.', true);
+      resolve(false);
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -453,11 +455,19 @@ export function bindMapTab(app) {
         drawHome();
         map?.setView([home.lat, home.lon], Math.max(map.getZoom(), KINDS[kind].zoom));
         render();
+        for (const f of homeListeners) f(s.home);
+        resolve(true);
       },
-      () => app.setStatus('Geen toegang tot je locatie. De kaart werkt ook zonder.', true),
+      () => {
+        app.setStatus('Geen toegang tot je locatie. De kaart werkt ook zonder.', true);
+        resolve(false);
+      },
       { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 },
     );
   });
+  const homeListeners = [];
+  app.onHome = (f) => homeListeners.push(f);
+  $('locate').addEventListener('click', () => app.locate());
   if (home) $('locate').classList.add('on');
 
   let visible = false;

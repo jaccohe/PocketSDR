@@ -16,6 +16,7 @@ const MHz = 1e6;
  *   { kind: 'map', what: 'planes'|... }     open Kaart and start that receiver
  *   { kind: 'alerts', what: 'p2000'|... }   open Meldingen and start that receiver
  *   { kind: 'scanner', plan: 'pmr'|... }    open the Scanner on that plan
+ *   { kind: 'iss' }                         ISS pictures on the space tab
  *   { kind: 'dab' }                         DAB+ on that channel
  *   { kind: 'air' }, { kind: 'marine' }     airband / marifoon on the map tab
  * More specific entries come first: the first that matches wins.
@@ -27,6 +28,7 @@ const SPOT = [
   { id: 'aprs', name: 'APRS (zendamateurs)', info: 'Posities en berichten van zendamateurs, 1200 baud packet.', at: 144.8e6, tol: 12e3, mode: 'NBFM', action: { kind: 'map', what: 'aprs', label: '📡 APRS op de kaart' } },
   { id: 'p2000', name: 'P2000 (hulpdiensten)', info: 'Oproepen voor brandweer, ambulance en politie (FLEX-pagers).', at: 169.65e6, tol: 25e3, mode: 'NBFM', action: { kind: 'alerts', what: 'p2000', label: '🚨 P2000-meldingen' } },
   { id: 'pocsag', name: 'POCSAG-pagers (DAPNET)', info: 'Pagerberichten van het amateurnetwerk DAPNET.', at: 439.9875e6, tol: 12e3, mode: 'NBFM', action: { kind: 'alerts', what: 'pocsag', label: '📟 POCSAG-berichten' } },
+  { id: 'iss', name: 'Ruimtestation ISS', info: 'Amateurradio van het ISS: gesprekken en soms plaatjes (SSTV). Alleen te horen als het overkomt.', at: [145.8e6, 437.55e6], tol: 11e3, mode: 'NBFM', action: { kind: 'iss', label: '🧑‍🚀 Plaatjes van het ISS' } },
   { id: 'noaa', name: 'Weersatelliet (NOAA / Meteor)', info: 'Weersatellieten die overkomen; elke paar uur een paar minuten te horen.', at: [137.1e6, 137.62e6, 137.9125e6, 137.9e6], tol: 25e3, mode: 'WBFM' },
   { id: 'gps', name: 'GPS / Galileo (L1)', info: 'Navigatiesatellieten. Het signaal ligt onder de ruis: een piek hier komt meestal van iets anders.', at: 1575.42e6, tol: 2e6, mode: 'NBFM' },
 ];
