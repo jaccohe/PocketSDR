@@ -21,12 +21,14 @@
     "test:tpms": "node scripts/tpms-test.mjs",
     "test:sonde": "node scripts/sonde-test.mjs",
     "test:acars": "node scripts/acars-test.mjs",
-    "test:sweep": "node scripts/sweep-test.mjs"
+    "test:sweep": "node scripts/sweep-test.mjs",
+    "test:orbit": "node scripts/orbit-test.mjs"
   },
   "dependencies": {
     "@jtarrio/signals": "^0.10.2",
     "@jtarrio/webrtlsdr": "^3.0.7",
-    "leaflet": "^1.9.4"
+    "leaflet": "^1.9.4",
+    "satellite.js": "^7.2.0"
   },
   "devDependencies": {
     "vite": "^6.0.0"
