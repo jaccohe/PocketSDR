@@ -303,16 +303,20 @@ function gtwt03(packet) {
 /** Conrad S3318P, Kedsum, Pearl NC-7415, ORIA WA50: 42 bits, CRC-4, °F. */
 function s3318p(packet) {
   for (const [short, long] of [[1900, 3800], [2000, 4000]]) {
-    const rows = slicePpm(packet, { short, long, gap: 4400, reset: 9400 });
+    // rtl_433 ends a bit at 4.4 ms, but some sensors send their 1s at 4.41-4.45 ms.
+    const rows = slicePpm(packet, { short, long, gap: 5200, reset: 9400 });
     const r = repeatedRow(rows, 4, 42);
     if (r < 0 || rows[r].length !== 42) continue;
     const b = bytesOf(rows[r], 2, 40);
     if (!(b[0] | b[1] | b[2] | b[3])) continue;
     if ((crc4(b.subarray(0, 4), 0x3, 0) ^ (b[4] >> 4)) !== (b[4] & 0xf)) continue;
     const raw = ((b[2] & 0x0f) << 8) | (b[2] & 0xf0) | (b[1] & 0x0f);
-    const humidity = ((b[3] & 0x0f) << 4) | (b[3] >> 4);
+    const hum = ((b[3] & 0x0f) << 4) | (b[3] >> 4);
     const temperature = fToC((raw - 900) / 10);
-    if (temperature < -40 || temperature > 70 || humidity > 100) continue; // CRC-4 alone lets noise through
+    if (temperature < -40 || temperature > 70) continue; // CRC-4 alone lets noise through
+    // Outside in fog the sensor reads a little over 100 %; temperature-only
+    // models (ORIA ST389) send a fixed value.
+    const humidity = hum === 0 || hum > 110 ? null : Math.min(hum, 100);
     return [sensor('Conrad S3318P / Kedsum', b[0], ((b[1] & 0x30) >> 4) + 1, temperature, humidity, !(b[4] & 0x40))];
   }
   return [];
@@ -332,8 +336,9 @@ function infactory(packet) {
     const hl = b[4] >> 4;
     const humidity = (b[3] & 15) * 10 + hl;
     const tf = ((b[2] << 4) | (b[3] >> 4)) / 10 - 90;
-    if (hl > 9 || humidity < 10 || humidity > 100 || tf < -40 || tf > 158) continue;
-    return [sensor('inFactory', b[0], channel, fToC(tf), humidity, !((b[1] >> 2) & 1))];
+    // 'A0' is 100 %; outside in fog it reads a few % more (A4 seen).
+    if (hl > 9 || humidity < 10 || humidity > 110 || tf < -40 || tf > 158) continue;
+    return [sensor('inFactory', b[0], channel, fToC(tf), Math.min(humidity, 100), !((b[1] >> 2) & 1))];
   }
   return [];
 }
