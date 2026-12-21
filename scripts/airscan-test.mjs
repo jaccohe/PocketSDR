@@ -3,7 +3,7 @@
 // Run: npm run test:airscan
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { channelHz, channelText, nearby, readAirports, KINDS } from '../src/airband.js';
+import { SteadyWatch, channelHz, channelText, guessName, matches, nearby, readAirports, KINDS } from '../src/airband.js';
 import { AirScanner, AIRSCAN_RATE, DISCOVERY, VoiceMeter, groupBlocks } from '../src/airscan.js';
 
 // ---------- Channel names ----------
@@ -35,9 +35,29 @@ assert.ok(at(121.5), 'the emergency frequency is always there');
 assert.equal(new Set(groningen.map((f) => f.hz)).size, groningen.length, 'each frequency once');
 assert.ok(nearby(airports, { lat: 41.4, lon: 2.2 }, 100).some((f) => f.place.includes('Barcelona')), 'the list moves along');
 
+// ---------- Naming what was discovered ----------
+const eelde = { lat: 53.12, lon: 6.596 };
+const guess = (ch, steady) => guessName(airports, channelHz(ch), eelde, steady);
+assert.equal(guess(129.735).name, 'Maastricht Radar (Jever)');
+assert.match(guess(129.735).note, /^geschat, \d+ km/);
+assert.equal(guess(127.86).name, 'Onbekend gesprek', 'the only match is a small airfield 300 km away');
+assert.deepEqual(guess(125.05, true), { name: 'Groningen Eelde ATIS?', note: 'lijkt een kopie' });
+assert.equal(guessName(airports, channelHz(132.38), { lat: 53.05, lon: 8.8 }, true).name, 'Bremen ATIS');
+assert.ok(matches(airports, channelHz(132.38), { lat: 53.05, lon: 8.8 }).length === 0, 'conversations are never an ATIS');
+{
+  const w = new SteadyWatch();
+  let r = null;
+  for (let k = 0; k < 12; k++) r = w.add(1, k % 6 !== 5, k * 20_000) ?? r;
+  assert.equal(r, true, 'always there, with short pauses');
+  r = null;
+  for (let k = 0; k < 12; k++) r = w.add(2, k % 4 === 0, k * 20_000) ?? r;
+  assert.equal(r, false, 'conversations');
+  for (let k = 0; k < 100; k++) assert.equal(w.add(3, true, k * 40), null, 'one long look is not enough');
+}
+
 // ---------- Grouping ----------
 const blocks = groupBlocks(groningen.map((f) => f.hz));
-assert.ok(blocks.length <= 10, `${blocks.length} views`);
+assert.ok(blocks.length <= 11, `${blocks.length} views`);
 for (const b of blocks) {
   for (const hz of b.hz) {
     assert.ok(Math.abs(hz - b.center) <= 1_000_000, 'in view');

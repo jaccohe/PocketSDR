@@ -153,6 +153,7 @@ function demoSignal() {
     talk(26, 6, 9, modulateAM(131_000_000, 0.08, speech(570))), // Eindhoven Toren
     talk(21, 12, 3, modulateAM(128_800_000, 0.1, speech(450))), // in no list: for the aircraft scanner to discover
     modulateAM(132_975_000, 0.1, speech(480)), // ATIS speaks all the time
+    modulateAM(125_050_000, 0.08, speech(430)), // an ATIS that is in no list
     modulateAM(118_100_000, 0.2, tone(500, 0.5)),
     modulateAM(124_350_000, 0.08, tone(700, 0.5)),
     modulateAM(132_500_000, 0.12, tone(400, 0.5)),
