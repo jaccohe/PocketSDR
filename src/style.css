@@ -414,3 +414,21 @@ footer { padding: 1rem; }
 #ismRange button.on { border-color: var(--accent); color: var(--accent); }
 .row-buttons { display: flex; gap: .5rem; justify-content: flex-end; margin-top: .5rem; }
 .hint button.small { margin-top: .4rem; font-size: .8rem; padding: .3rem .6rem; }
+
+.ism-summary { margin: 0 1rem .25rem; color: var(--muted); font-size: .85rem; text-align: center; white-space: pre; }
+.ism-sec { margin: .6rem 1rem; border: 1px solid var(--line); border-radius: .8rem; background: color-mix(in srgb, var(--panel) 55%, transparent); }
+.ism-sec > summary { list-style: none; display: flex; align-items: center; justify-content: space-between; padding: .65rem .8rem; font-weight: 600; cursor: pointer; }
+.ism-sec > summary::-webkit-details-marker { display: none; }
+.ism-sec > summary::after { content: '▾'; color: var(--muted); margin-left: .5rem; transition: transform .15s; }
+.ism-sec:not([open]) > summary::after { transform: rotate(-90deg); }
+.ism-sec > summary span:first-child { flex: 1; }
+.ism-sec .count { font-size: .75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: .05rem .5rem; }
+.ism-sec .sensor-grid, .ism-sec .msg-list, .ism-sec .tpms-list { margin: 0 .6rem .7rem; }
+.ism-sec > .hint { margin: 0 .8rem .5rem; }
+.ism-sec.info { border-style: dashed; }
+.ism-sec.info > :not(summary) { margin-left: .8rem; margin-right: .8rem; }
+.ism-sec.info > button { margin-bottom: .8rem; }
+.sensor .sub-name { font-size: .7rem; color: var(--muted); margin-top: -.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sensor .name { color: var(--text); font-size: .9rem; }
+.sensor.stale, .tpms-list li.stale { opacity: .5; }
+.msg button.copy { display: block; margin-left: auto; }

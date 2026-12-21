@@ -258,22 +258,47 @@ export function bindAlertsTab(app) {
     return s.ismNames[d.key] || `${d.model} · kanaal ${d.channel} · ${d.id}`;
   }
 
+  // Which sections are open stays as the user left it.
+  s.ismOpen ??= {};
+  for (const sec of document.querySelectorAll('.ism-sec[data-sec]')) {
+    if (sec.dataset.sec in s.ismOpen) sec.open = s.ismOpen[sec.dataset.sec];
+    sec.addEventListener('toggle', () => {
+      s.ismOpen[sec.dataset.sec] = sec.open;
+      app.save();
+    });
+  }
+  const STALE = 30 * 60_000; // not heard for half an hour: shown dimmed, at the end
+
+  function section(id, n, label) {
+    $(`ismSec${id}`).hidden = !n;
+    $(`ismCnt${id}`).textContent = n ? String(n) : '';
+    return n ? `${label} ${n}` : '';
+  }
+
   function renderIsm() {
     const devs = [...app.ism.devices.values()];
-    const sensors = devs.filter((d) => d.kind === 'sensor').sort((a, b) => (s.ismNames[b.key] ? 1 : 0) - (s.ismNames[a.key] ? 1 : 0) || b.count - a.count);
+    const now = Date.now();
+    const stale = (d) => now - d.seen > STALE;
+    const sensors = devs
+      .filter((d) => d.kind === 'sensor')
+      .sort((a, b) => stale(a) - stale(b) || (s.ismNames[b.key] ? 1 : 0) - (s.ismNames[a.key] ? 1 : 0) || b.count - a.count);
     const grid = $('ismSensors');
     grid.replaceChildren();
     for (const d of sensors) {
       const b = document.createElement('button');
       b.className = 'sensor';
-      if (Date.now() - d.seen < 3000) b.classList.add('fresh');
+      if (now - d.seen < 3000) b.classList.add('fresh');
+      if (stale(d)) b.classList.add('stale');
       const name = document.createElement('span');
       name.className = 'name';
-      name.textContent = sensorName(d);
+      name.textContent = s.ismNames[d.key] || `Thermometer ${d.id}`;
+      const sub = document.createElement('span');
+      sub.className = 'sub-name';
+      sub.textContent = `${d.model} · kanaal ${d.channel}`;
       const temp = document.createElement('span');
       temp.className = 'temp';
       temp.textContent = d.temperature !== undefined ? `${d.temperature.toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} °C` : d.rain !== undefined ? `${d.rain.toLocaleString('nl-NL')} mm` : '–';
-      b.append(name, temp);
+      b.append(name, sub, temp);
       if (d.humidity !== null && d.humidity !== undefined) {
         const h = document.createElement('span');
         h.className = 'hum';
@@ -291,12 +316,12 @@ export function bindAlertsTab(app) {
     }
     // Tyre sensors, newest first.
     const tyres = devs.filter((d) => d.kind === 'tpms').sort((a, b) => b.seen - a.seen).slice(0, 40);
-    $('tpmsHead').hidden = !tyres.length;
     const tl = $('tpmsList');
     tl.replaceChildren();
     for (const d of tyres) {
       const li = document.createElement('li');
       if (Date.now() - d.seen < 3000) li.classList.add('fresh');
+      if (stale(d)) li.classList.add('stale');
       const name = document.createElement('span');
       name.textContent = d.model;
       const bar = document.createElement('span');
@@ -312,7 +337,6 @@ export function bindAlertsTab(app) {
     }
     const ul = $('ismEvents');
     ul.replaceChildren();
-    $('ismEventsHead').hidden = !events.length;
     for (const e of events.slice(0, 50)) {
       const li = document.createElement('li');
       li.className = 'msg';
@@ -331,7 +355,6 @@ export function bindAlertsTab(app) {
     }
     // Devices the app can't decode yet: heard at least twice, a second or more apart.
     const unknown = [...app.ism.unknown.values()].filter((u) => u.count >= 2).sort((a, b) => b.seen - a.seen).slice(0, 20);
-    $('ismUnknownHead').hidden = !unknown.length;
     const uk = $('ismUnknown');
     uk.replaceChildren();
     const us = (xs) => xs.map((x) => x.toLocaleString('nl-NL')).join(' / ');
@@ -341,7 +364,7 @@ export function bindAlertsTab(app) {
       const head = document.createElement('div');
       head.className = 'msg-head';
       const what = document.createElement('span');
-      what.textContent = `Onbekend apparaat · ${u.count}× gehoord`;
+      what.textContent = `${u.count}× gehoord`;
       const time = document.createElement('time');
       time.textContent = ago(u.seen);
       head.append(what, time);
@@ -360,7 +383,7 @@ export function bindAlertsTab(app) {
         li.append(bits, how);
       }
       const copy = document.createElement('button');
-      copy.className = 'secondary small';
+      copy.className = 'secondary small copy';
       copy.textContent = '📋 Kopieer voor analyse';
       copy.addEventListener('click', async () => {
         const text = JSON.stringify({ pocketsdr: 'ism-unknown', pulses: u.pulses, gaps: u.gaps, rows: (u.rows ?? []).map((r) => r.hex), packets: u.packets });
@@ -374,6 +397,13 @@ export function bindAlertsTab(app) {
       li.append(copy);
       uk.append(li);
     }
+    const parts = [
+      section('Sensors', sensors.length, '🌡'),
+      section('Events', events.length, '🔘'),
+      section('Tyres', tyres.length, '🚗'),
+      section('Unknown', unknown.length, '❓'),
+    ].filter(Boolean);
+    $('ismSummary').textContent = parts.join('   ');
     const running = app.job === 'ism';
     const nothing = !sensors.length && !events.length && !tyres.length && !unknown.length;
     let st = '';
@@ -408,9 +438,11 @@ export function bindAlertsTab(app) {
   function sparkline(h) {
     const c = document.createElement('canvas');
     c.className = 'spark';
-    c.width = 160;
-    c.height = 32;
+    c.width = 320;
+    c.height = 64;
     const g = c.getContext('2d');
+    g.scale(2, 2);
+    g.lineJoin = 'round';
     const pts = h.filter((p) => Date.now() - p[0] < 24 * 3600_000);
     if (pts.length < 2) return c;
     const ts = pts.map((p) => p[1]);
