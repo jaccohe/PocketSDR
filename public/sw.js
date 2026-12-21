@@ -1,6 +1,7 @@
 // Network-first service worker: always fetch fresh files (bypassing the
 // browser's HTTP cache), and fall back to the cached copy only when offline.
-const CACHE = 'pocketsdr-v44';
+// The build fills in a hash of its contents (vite.config.js): never edit this by hand.
+const CACHE = 'pocketsdr-__BUILD_HASH__';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) =>
