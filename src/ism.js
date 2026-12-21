@@ -115,6 +115,16 @@ function bitsToBytes(bits) {
   return b;
 }
 
+/** °F to °C, one decimal. */
+export function fToC(f) {
+  return Math.round((f - 32) * 50 / 9) / 10;
+}
+
+/** °C to °F, one decimal (to undo fToC). */
+export function cToF(c) {
+  return Math.round((c * 9 / 5 + 32) * 10) / 10;
+}
+
 export function median(xs) {
   const s = [...xs].sort((a, b) => a - b);
   return s[Math.floor(s.length / 2)] ?? 0;
@@ -411,6 +421,7 @@ export class IsmReceiver {
     this.decim = 2;
     this.devices = new Map(); // key -> device
     this.unknown = new Map(); // fingerprint key -> { pulses, gaps, n, count, seen, first }
+    this.fahrenheit = new Set(); // device keys whose temperature is really °F
     this.onDevice = null; // (device, isNew) => void
     this.onUnknown = null; // (packet) => void
     this.stats = { packets: 0, decoded: 0 };
@@ -587,6 +598,8 @@ export class IsmReceiver {
       dev.seen = now;
       return;
     }
+    // Some Nexus clones send °F in the °C field; the user marks those.
+    if (d.temperature !== undefined && this.fahrenheit.has(key)) d = { ...d, temperature: fToC(d.temperature) };
     dev = { ...dev, ...d, key, seen: now, count: (dev?.count ?? 0) + 1, first: dev?.first ?? now };
     // The signal itself, for the logic analyzer (not saved between visits).
     if (this.lastPacket) dev.packet = { t: now, p: this.lastPacket.map(([a, b]) => [Math.round(a), Math.round(b)]) };

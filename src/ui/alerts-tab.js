@@ -5,6 +5,7 @@ import { SERVICE_NAMES } from '../flex.js';
 import { pocsagCenter, pocsagFits, POCSAG_FREQS } from '../pocsag.js';
 import { bindLogic } from './logic.js';
 import { OTHER, meterMain } from '../srd.js';
+import { fToC, cToF } from '../ism.js';
 
 const KINDS = {
   p2000: { job: 'p2000', start: '▶ Start P2000', seg: 'segP2000', panel: 'p2000Panel' },
@@ -43,6 +44,8 @@ export function bindAlertsTab(app) {
   let kind = KINDS[s.alertKind] ? s.alertKind : 'p2000';
   s.p2000Services ??= ['fire', 'ambulance', 'police', 'heli', 'rescue', 'other'];
   s.ismNames ??= {};
+  s.ismFahrenheit ??= {};
+  app.ism.fahrenheit = new Set(Object.keys(s.ismFahrenheit));
   let messages = [];
   try {
     messages = JSON.parse(localStorage.getItem(P2000_KEY) ?? '[]');
@@ -248,8 +251,9 @@ export function bindAlertsTab(app) {
       }
     } catch { /* start empty */ }
   }
-  function saveIsm(band = cur) {
-    if (band.timer) return;
+  function saveIsm(band = cur, soon = false) {
+    if (band.timer && soon) clearTimeout(band.timer);
+    else if (band.timer) return;
     band.timer = setTimeout(() => {
       band.timer = 0;
       const snap = { ...band.rx.snapshot(), events: band.events.slice(0, 100) };
@@ -262,7 +266,7 @@ export function bindAlertsTab(app) {
           for (const d of snap.devices) if (d.history) d.history = d.history.slice(d.history.length >> 1);
         }
       }
-    }, 5000);
+    }, soon ? 0 : 5000);
   }
 
   function sensorName(d) {
@@ -616,6 +620,9 @@ export function bindAlertsTab(app) {
     $('ismChart').hidden = false;
     const tyre = d.kind === 'tpms';
     $('ismDlgSignal').hidden = !d.packet;
+    const unit = $('ismDlgUnit');
+    unit.hidden = d.kind !== 'sensor' || d.temperature === undefined;
+    unit.textContent = s.ismFahrenheit[openKey] ? '✓ Sensor zendt °F' : '🌡 Sensor zendt °F?';
     $('ismDlgTitle').textContent = tyre ? tyreName(d) : sensorName(d);
     for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
     const now = Date.now();
@@ -839,10 +846,29 @@ export function bindAlertsTab(app) {
     renderSensor();
     renderIsm();
   });
+  // Some cheap thermometers send °F where a Nexus sends °C (74,7 is really
+  // 23,7 °C). Marking one converts what we have and everything that follows.
+  $('ismDlgUnit').addEventListener('click', () => {
+    const d = cur.rx.devices.get(openKey);
+    if (!d || d.temperature === undefined) return;
+    const on = !s.ismFahrenheit[openKey];
+    const conv = on ? fToC : cToF;
+    if (on) s.ismFahrenheit[openKey] = true;
+    else delete s.ismFahrenheit[openKey];
+    cur.rx.fahrenheit = new Set(Object.keys(s.ismFahrenheit));
+    d.temperature = conv(d.temperature);
+    for (const p of d.history ?? []) if (p[1] !== null) p[1] = conv(p[1]);
+    app.save();
+    saveIsm(cur, true);
+    renderSensor();
+    renderIsm();
+  });
   $('ismDlgForget').addEventListener('click', () => {
     if (!confirm('Dit apparaat en zijn geschiedenis vergeten?')) return;
     cur.rx.devices.delete(openKey);
     delete s.ismNames[openKey];
+    delete s.ismFahrenheit[openKey];
+    cur.rx.fahrenheit.delete(openKey);
     app.save();
     saveIsm();
     dlg.close();
