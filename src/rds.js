@@ -49,6 +49,7 @@ function emptyState() {
     ps: '', // programme service name (8 characters)
     rt: '', // radiotext: the last complete message (or the one coming in, until one is complete)
     rtList: [], // the last few different complete messages, newest first
+    rtFlag: null, // 0 (A) or 1 (B): the message the station is sending now
     pty: null,
     tp: false,
     ta: false,
@@ -62,6 +63,37 @@ function emptyState() {
  * Two radiotexts are the same message when they differ in only a few
  * characters (a bad reception moment, or the station fixing a typo).
  */
+function liveRt() {
+  return {
+    n: 4, // characters per piece (2 for version B groups)
+    chars: Array(64).fill(' '),
+    state: Array(16).fill(0), // per piece: 0 not received, 1 left over from the previous message, 2 new
+    end: -1, // end-of-message mark in the new message, if received
+    endOld: -1,
+    at: 0,
+  };
+}
+
+/**
+ * The pieces of a live radiotext buffer up to its end, as [text, kind]
+ * with kind 'new', 'old' or 'missing'. Empty when nothing came in.
+ */
+export function liveRtPieces(L) {
+  if (!L.state.some((v) => v)) return [];
+  const end = L.end >= 0 ? L.end : L.state.some((v) => v === 1) && L.endOld >= 0 ? L.endOld : 16 * L.n;
+  // Without an end mark: stop after the last piece that came in.
+  const last = L.end >= 0 || L.endOld >= 0 ? Math.ceil(end / L.n) : L.state.findLastIndex((v) => v) + 1;
+  const out = [];
+  for (let seg = 0; seg < Math.min(16, last); seg++) {
+    const from = seg * L.n;
+    const to = Math.min(from + L.n, end);
+    if (to <= from) break;
+    const kind = ['missing', 'old', 'new'][L.state[seg]];
+    out.push([kind === 'missing' ? '·'.repeat(to - from) : L.chars.slice(from, to).join(''), kind]);
+  }
+  return out;
+}
+
 export function similarRt(a, b) {
   if (a === b) return true;
   const n = Math.max(a.length, b.length);
@@ -93,6 +125,8 @@ export class RdsDecoder {
     this.psAll = []; // every complete name, in order: stations with a scrolling name send several
     this.rtBuf = Array(64).fill(' ');
     this.rtCand = Array(16).fill(null); // per segment: last received value not yet confirmed
+    // Live view of both radiotext messages (flag A and flag B), piece by piece.
+    this.rtLive = [liveRt(), liveRt()];
     this.rtSeen = 0;
     this.rtAb = -1;
     this.reg = 0;
@@ -329,6 +363,7 @@ export class RdsDecoder {
       }
     } else if (type === 2) {
       const ab = (b >> 4) & 1;
+      this.liveRtGroup(ab, b & 15, versionB ? [d] : [c, d], versionB);
       // A/B flips: a new message starts. The previous one stays shown until
       // the new one is complete, so stations that alternate two sentences
       // don't wipe the text every time.
@@ -392,6 +427,39 @@ export class RdsDecoder {
         this.set('clock', { utc, offset });
       }
     }
+  }
+
+  /** Puts a radiotext piece straight into the live buffer of its flag. */
+  liveRtGroup(ab, seg, words, versionB) {
+    const L = this.rtLive[ab];
+    const n = versionB ? 2 : 4;
+    if (L.n !== n) Object.assign(L, liveRt(), { n });
+    // A flip alone changes nothing: stations alternate the same two messages,
+    // and a message that came in whole stays as it is. Only when a piece
+    // arrives with other text than it held, the message has changed: the rest
+    // of it then counts as left over until it is overwritten too.
+    const val = words.map((w) => (w === null || w === undefined ? null : [w >> 8, w & 0xff]));
+    const changed = val.some((pair, k) => pair && pair.some((ch, j) => {
+      const i = seg * n + k * 2 + j;
+      return L.chars[i] !== (ch === 0x0d ? '\r' : rdsChar(ch));
+    }));
+    if (changed && L.state[seg]) {
+      L.state = L.state.map((v) => (v ? 1 : 0));
+      L.endOld = L.end >= 0 ? L.end : L.endOld;
+      L.end = -1;
+    }
+    words.forEach((w, k) => {
+      if (w === null || w === undefined) return;
+      for (const [i, ch] of [[seg * n + k * 2, w >> 8], [seg * n + k * 2 + 1, w & 0xff]]) {
+        L.chars[i] = ch === 0x0d ? '\r' : rdsChar(ch);
+        if (ch === 0x0d) L.end = i;
+        else if (L.end === i) L.end = -1;
+      }
+    });
+    if (words.some((w) => w !== null && w !== undefined)) L.state[seg] = 2;
+    L.at = Date.now();
+    this.state.rtFlag = ab;
+    this.changed = true;
   }
 
   votePi(pi) {

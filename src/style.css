@@ -184,7 +184,14 @@ footer { padding: 1rem; }
 /* ---------- RDS ---------- */
 .rds { text-align: center; margin-top: .45rem; }
 .rds-ps { font-size: 1.15rem; font-weight: 700; letter-spacing: .08em; font-family: ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre; }
-.rds-hist { font-size: .78rem; color: var(--muted); margin-top: .15rem; display: grid; gap: .05rem; overflow-wrap: anywhere; }
+#rdsRt { display: grid; gap: .2rem; }
+.rt-line { display: flex; gap: .4rem; align-items: baseline; justify-content: center; opacity: .55; transition: opacity .3s; }
+.rt-line.sending { opacity: 1; }
+.rt-flag { font-size: .62rem; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: .3rem; padding: 0 .25rem; flex: none; }
+.rt-line.sending .rt-flag { color: var(--accent); border-color: var(--accent); }
+.rt-text { white-space: pre-wrap; text-align: left; }
+.rt-text .old { color: var(--muted); }
+.rt-text .missing { color: var(--muted); opacity: .6; }
 .rds-rt { font-size: .9rem; color: var(--text); margin-top: .15rem; min-height: 1.2em; overflow-wrap: anywhere; }
 .rds-meta { font-size: .72rem; color: var(--muted); margin-top: .15rem; }
 
