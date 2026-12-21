@@ -1920,18 +1920,29 @@ function pickStations(channels) {
     .sort((a, b) => a.hz - b.hz);
 }
 
+// Only stations this far above the noise get their name read: below it RDS
+// rarely decodes, and waiting for it is what made the search slow.
+const RDS_MIN_SNR = 15;
+// Samples still in flight from the previous frequency must not reach the decoder.
+const RDS_SETTLE_MS = 120;
+// No RDS sync this long after tuning: the station sends no RDS (or too weak).
+const RDS_NONE_MS = 1200;
+// Never wait longer than this for a full name; a partial name is kept.
+const RDS_MAX_MS = 3000;
+
 /** Listens to a station briefly to read its name from RDS. */
 async function readStationName(hz) {
-  rds.reset();
   rds.tunedTo = hz;
   await radio.setFrequency(hz);
+  await new Promise((r) => setTimeout(r, RDS_SETTLE_MS));
+  rds.reset();
   const t0 = performance.now();
   while (!findAbort) {
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 50));
     const t = performance.now() - t0;
-    if (rds.psComplete >= 1 && t > 600) break;
-    if (t > 1800 && rds.state.groups === 0) break; // no RDS
-    if (t > 4500) break;
+    if (rds.psComplete >= 1) break; // all four parts of the name came from this station
+    if (t > RDS_NONE_MS && rds.state.groups === 0) break;
+    if (t > RDS_MAX_MS) break;
   }
   const st = rds.state;
   return { ps: st.ps.trim(), rt: st.rt, pty: st.pty, pi: st.pi };
@@ -1961,6 +1972,10 @@ async function findStations() {
   findAbort = false;
   found = [];
   applyMode('WBFM');
+  // FM broadcast is heard on the dongle's centre. After AM or NBFM the
+  // demodulator still listened 103 kHz beside it (rxTune), so every name was
+  // read from the neighbouring channel.
+  demodulator.setFrequencyOffset(0);
   demodulator.setVolume(0);
   updateFoundUi('De FM-band meten…');
   try {
@@ -1970,13 +1985,17 @@ async function findStations() {
     await radio.setOptions({});
     await radio.setGain(settings.autoGain ? null : settings.gain);
     await setRateAndFrequency(SAMPLE_RATE, settings.frequency);
-    for (let i = 0; i < stations.length && !findAbort; i++) {
-      const c = stations[i];
-      updateFoundUi(`Zender ${i + 1} van ${stations.length}: ${formatMHz(c.hz).replace('.', ',')} MHz…`, 40 + (60 * i) / stations.length);
-      const info = await readStationName(c.hz);
-      found.push({ ...c, ...info });
+    // Step 1 done: every frequency with a signal is in the list right away.
+    found = stations.map((c) => ({ ...c, ps: '', pending: c.snr >= RDS_MIN_SNR }));
+    // Step 2: only the strong ones get their name read, strongest first.
+    const strong = found.filter((f) => f.pending).sort((a, b) => b.snr - a.snr);
+    for (let i = 0; i < strong.length && !findAbort; i++) {
+      const f = strong[i];
+      updateFoundUi(`${stations.length} frequenties gevonden. Naam ${i + 1} van ${strong.length}: ${formatMHz(f.hz).replace('.', ',')} MHz…`, 40 + (60 * i) / strong.length);
+      Object.assign(f, await readStationName(f.hz), { pending: false });
       renderFound();
     }
+    for (const f of found) f.pending = false;
   } finally {
     sweeper.cancel();
     finding = false;
@@ -2015,7 +2034,8 @@ function renderFound() {
     fq.textContent = formatMHz(f.hz).replace(/0+$/, '').replace(/\.$/, '.0').replace('.', ',');
     const n = document.createElement('span');
     n.className = 'n';
-    n.textContent = f.ps || 'Geen naam (geen RDS)';
+    n.textContent = f.ps || (f.pending ? 'Naam lezen…' : f.snr < RDS_MIN_SNR ? 'Zwak signaal' : 'Geen naam (geen RDS)');
+    n.classList.toggle('pending', !!f.pending);
     if (f.pty) {
       const small = document.createElement('small');
       small.textContent = PTY_NAMES[f.pty];
