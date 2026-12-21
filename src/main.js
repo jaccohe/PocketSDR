@@ -1047,6 +1047,7 @@ function noteSong() {
 
 rds.onUpdate = () => {
   noteSong();
+  updateFoundFromRds();
   // Only a name that came in whole since tuning is trusted enough to keep.
   if (rds.psComplete >= 1 || ((rds.state.rtList.length || rds.state.rtShown.length) && rdsCache[rds.tunedTo])) rememberRds(rds.tunedTo, rds.state);
   updateRds();
@@ -2021,6 +2022,38 @@ function bindScanUi() {
 let finding = false;
 let findAbort = false;
 let found = [];
+// The station list of the last search stays until the next search.
+const FOUND_KEY = 'pocketsdr.found';
+function storeFound() {
+  try {
+    localStorage.setItem(FOUND_KEY, JSON.stringify({ at: Date.now(), list: found.map(({ hz, snr, db, ps, pty, pi }) => ({ hz, snr, db, ps, pty, pi })) }));
+  } catch { /* not critical */ }
+}
+function restoreFound() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FOUND_KEY) ?? 'null');
+    if (!saved?.list?.length) return;
+    found = saved.list;
+    const when = new Date(saved.at).toLocaleString('nl-NL', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    updateFoundUi(`${found.length} zenders, gezocht ${when}. Tik om te luisteren.`);
+  } catch { /* not critical */ }
+}
+
+/**
+ * While listening to a station from the list: a name that comes in (or a
+ * better one) goes straight into the list.
+ */
+function updateFoundFromRds() {
+  if (finding || !found.length || rds.psComplete < 1) return;
+  const f = found.find((x) => x.hz === rds.tunedTo);
+  if (!f) return;
+  const ps = stationPs(rds.psAll) || rds.state.ps.trim();
+  const st = rds.state;
+  if (!ps || (f.ps === ps && f.pty === st.pty && f.pi === st.pi && !f.cached)) return;
+  Object.assign(f, { ps, pty: st.pty, pi: st.pi, cached: false });
+  storeFound();
+  renderFound();
+}
 
 /** Strength of each 100 kHz FM channel from a sweep of the band, in dB above the noise. */
 async function measureFmBand() {
@@ -2184,6 +2217,7 @@ async function findStations() {
       demodulator.setVolume(settings.volume / 100);
     }
     const n = found.length;
+    storeFound();
     updateFoundUi(findAbort ? `Gestopt: ${n} zenders gevonden.` : n ? `${n} zenders gevonden. Tik om te luisteren.` : 'Geen zenders gevonden. Zit de antenne erin?', 100);
   }
 }
@@ -2433,6 +2467,7 @@ function bindUi() {
 
   $('findStations').addEventListener('click', findStations);
   $('foundSave').addEventListener('click', saveFound);
+  restoreFound();
   $('foundClose').addEventListener('click', () => {
     if (finding) findAbort = true;
     $('foundBox').hidden = true;
