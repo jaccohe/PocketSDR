@@ -10,7 +10,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function bindDab(app) {
   const s = app.settings;
   const dab = app.dab;
-  let ensembles = load(); // [{ channel, hz, label, services: [{ sid, label, pty, bitrate }] }]
+  let ensembles = load(); // [{ channel, hz, label, services: [{ sid, label, pty, bitrate, mp2 }] }]
   let current = s.dabLast ?? null; // { hz, sid }
   let scanning = false;
   let scanAbort = false;
@@ -38,6 +38,8 @@ export function bindDab(app) {
   }
   const save = () => localStorage.setItem(STORE, JSON.stringify(ensembles));
   const channelName = (hz) => CHANNELS.find((c) => c.hz === hz)?.name ?? `${(hz / 1e6).toFixed(3)} MHz`;
+  // Classic DAB stations are the exception, so only those get a mark.
+  const bitrateText = (sv) => `${sv.bitrate} kbit/s${sv.mp2 ? ' · MP2' : ''}`;
   const findService = (hz, sid) => ensembles.find((e) => e.hz === hz)?.services.find((x) => x.sid === sid);
 
   // ---------- FM / DAB+ switch ----------
@@ -62,7 +64,7 @@ export function bindDab(app) {
   // ---------- Playing ----------
 
   async function play(hz, sid) {
-    if (!DabPlayer.supported()) {
+    if (!DabPlayer.supported() && !findService(hz, sid)?.mp2) {
       $('dabState').textContent = 'Deze browser kan geen DAB+-geluid afspelen (WebCodecs ontbreekt). Gebruik Chrome.';
       return;
     }
@@ -174,7 +176,7 @@ export function bindDab(app) {
       hz: ch.hz,
       eid: snap.eid,
       label: snap.label || `Ensemble ${ch.name}`,
-      services: snap.services.filter((x) => x.dabPlus && x.ready).map(({ sid, label, pty, bitrate }) => ({ sid, label, pty, bitrate })),
+      services: snap.services.filter((x) => (x.dabPlus || x.mp2) && x.ready).map(({ sid, label, pty, bitrate, mp2 }) => ({ sid, label, pty, bitrate, mp2 })),
     };
   }
 
@@ -197,10 +199,6 @@ export function bindDab(app) {
     app.showTab('rx');
     let e = ensembles.find((x) => x.hz === hz);
     if (!e) {
-      if (!DabPlayer.supported()) {
-        $('dabState').textContent = 'Deze browser kan geen DAB+-geluid afspelen (WebCodecs ontbreekt). Gebruik Chrome.';
-        return;
-      }
       dab.player.resume();
       scanning = true;
       scanAbort = false;
@@ -272,7 +270,7 @@ export function bindDab(app) {
     if (sv) {
       meta.push(`${ens.label} · ${ens.channel}`);
       if (sv.pty) meta.push(PTY[sv.pty]);
-      if (sv.bitrate) meta.push(`${sv.bitrate} kbit/s`);
+      if (sv.bitrate) meta.push(bitrateText(sv));
     }
     $('dabMeta').textContent = scanning ? 'Alle DAB+-kanalen (band III) aflopen' : meta.length ? meta.join(' · ') : ensembles.length ? 'Tik op een zender in de lijst.' : 'Zoek eerst naar DAB+-zenders.';
     const st = dab.status;
@@ -309,7 +307,9 @@ export function bindDab(app) {
     const wall = p.played && p.ac ? p.ac.currentTime - p.t0 : 0;
     el.textContent = [
       `CPU ${f(100 * (st.load ?? 0))}% · kwaliteit ${f(100 * (st.quality ?? 0))}% · FIC ${st.ficOk ?? 0}/${st.ficBad ?? 0} fout`,
-      `superframes ${a.superframes ?? 0} · verloren ${a.lost ?? 0} · RS-fout ${a.rsFail ?? 0} · AU ${a.auOk ?? 0}/${a.auBad ?? 0} fout`,
+      a.superframes === undefined
+        ? `MP2-frames ${a.auOk ?? 0}/${a.auBad ?? 0} fout · schaalfactoren hersteld ${a.concealed ?? 0}`
+        : `superframes ${a.superframes} · verloren ${a.lost ?? 0} · RS-fout ${a.rsFail ?? 0} · AU ${a.auOk ?? 0}/${a.auBad ?? 0} fout`,
       `hersync ${st.resyncs ?? 0} · gemiste CIF ${st.missedCifs ?? 0}`,
       `buffer ${f(p.buffered(), 2)} s · onderloop ${p.underruns} · audio ${f(p.audioSeconds, 1)} s in ${f(wall, 1)} s · ${p.lastFormat || '–'}${p.decodeErrors ? ` · decoderfout ${p.decodeErrors}` : ''}`,
     ].join('\n');
@@ -381,7 +381,7 @@ export function bindDab(app) {
         }
         const r = document.createElement('span');
         r.className = 'r';
-        r.textContent = sv.bitrate ? `${sv.bitrate} kbit/s` : '';
+        r.textContent = sv.bitrate ? bitrateText(sv) : '';
         b.append(n, r);
         b.addEventListener('click', () => play(e.hz, sv.sid));
         li.append(b);

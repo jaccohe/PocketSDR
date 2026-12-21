@@ -1,7 +1,9 @@
-// Demo DAB+ ensemble: a few services playing a short synthesized music loop
-// (public/dab/demo-aac.bin, AAC frames). Used by the worker in demo mode, and
+// Demo DAB ensemble: a few DAB+ services playing a short synthesized music loop
+// (public/dab/demo-aac.bin, AAC frames) and a classic DAB one (demo.mp2, made
+// with TwoLAME in DAB mode: 64 kbit/s mono, 58 bytes per frame free for PAD). Used by the worker in demo mode, and
 // a looped frame gives the demo waterfall something DAB-shaped to show.
 import { DabModulator, buildSuperframe } from './modulator.js';
+import { insertPad, parseHeader } from './mp2.js';
 import { PadEncoder } from './pad.js';
 
 export const DEMO_CHANNEL = '12C';
@@ -22,28 +24,53 @@ export const DEMO_SONGS = {
   0x8f11: [['The Pockets', 'Radiogolven'], ['Nora Vos', 'Zomer in de stad'], ['Kleine Antenne', 'Kanaal 12C']],
   0x8f12: [['Jazzkwartet Utrecht', 'Blauwe Maan'], ['Ella Brandt Trio', 'Nachtbus'], ['Sax & Zo', 'Regen op de gracht']],
   0x8f13: [['Demo Symfonieorkest', 'Symfonie nr. 1, deel 2'], ['Strijkkwartet Oost', 'Adagio in G'], ['Pianoduo Noord', 'Wals voor twee']],
+  0x8f14: [['De Transistors', 'Middengolf'], ['Truus en de Buizen', 'Ruis op de lijn'], ['Orkest Bakeliet', 'Hilversum 3']],
 };
-const SONG_FRAMES = 250; // super frames per song: 30 s
+const SONG_SECONDS = 30;
+
+/** Puts the songs a service plays in its PAD, one after the other. */
+function songPad(sid, label, frameSeconds, makeSlide) {
+  const pad = new PadEncoder();
+  const songs = DEMO_SONGS[sid] ?? [];
+  let frames = 0;
+  let song = -1;
+  const next = () => {
+    const k = songs.length ? Math.floor((frames++ * frameSeconds) / SONG_SECONDS) % songs.length : -1;
+    if (k === song || k < 0) return;
+    song = k;
+    const [artist, title] = songs[k];
+    pad.setText(`Nu: ${artist} – ${title} · ${label}`);
+    makeSlide?.({ sid, label, artist, title, k }).then((img) => img && song === k && pad.setSlide(img.bytes, img.mime, img.name));
+  };
+  return { pad, next };
+}
+
+/** A classic DAB service: 64 kbit/s MP2 with unequal error protection, level 3 (48 CU). */
+function mp2Service(sid, label, pty, subch, start, mp2, makeSlide) {
+  const size = parseHeader(mp2).size;
+  const count = Math.floor(mp2.length / size);
+  const { pad, next } = songPad(sid, label, 0.024, makeSlide);
+  let pos = 0;
+  return {
+    sid, label, pty, subch, start, uep: 16, pad,
+    nextFrame() {
+      next();
+      const k = pos++ % count;
+      return insertPad(mp2.subarray(k * size, (k + 1) * size), pad.nextPad());
+    },
+  };
+}
 
 function service(sid, label, pty, subch, start, aus, offset, makeSlide) {
   // EEP 3-A, 84 CU: 112 kbit/s.
   let pos = offset;
   let queue = [];
-  let frames = 0;
-  let song = -1;
-  const songs = DEMO_SONGS[sid] ?? [];
-  const pad = new PadEncoder();
+  const { pad, next } = songPad(sid, label, 0.12, makeSlide);
   return {
     sid, label, pty, subch, start, size: 84, level: 2, pad,
     nextFrame() {
       if (!queue.length) {
-        const k = songs.length ? Math.floor(frames++ / SONG_FRAMES) % songs.length : -1;
-        if (k !== song && k >= 0) {
-          song = k;
-          const [artist, title] = songs[k];
-          pad.setText(`Nu: ${artist} – ${title} · ${label}`);
-          makeSlide?.({ sid, label, artist, title, k }).then((img) => img && song === k && pad.setSlide(img.bytes, img.mime, img.name));
-        }
+        next();
         const six = [];
         let total = 0;
         for (let i = 0; i < 6; i++) {
@@ -61,7 +88,7 @@ function service(sid, label, pty, subch, start, aus, offset, makeSlide) {
   };
 }
 
-export function demoEnsemble(aacBytes, makeSlide) {
+export function demoEnsemble(aacBytes, makeSlide, mp2) {
   const aus = aacBytes ? parseAus(aacBytes) : [];
   return {
     eid: 0x8f01,
@@ -70,13 +97,14 @@ export function demoEnsemble(aacBytes, makeSlide) {
       service(0x8f11, 'Demo Pop', 10, 1, 0, aus, 0, makeSlide),
       service(0x8f12, 'Demo Jazz', 24, 2, 84, aus, 150, makeSlide),
       service(0x8f13, 'Demo Klassiek', 14, 3, 168, aus, 260, makeSlide),
+      ...(mp2 ? [mp2Service(0x8f14, 'Demo Retro', 27, 4, 252, mp2, makeSlide)] : []),
     ],
   };
 }
 
 export class DemoTransmitter {
-  constructor(aacBytes, makeSlide) {
-    this.mod = new DabModulator(demoEnsemble(aacBytes, makeSlide));
+  constructor(aacBytes, makeSlide, mp2) {
+    this.mod = new DabModulator(demoEnsemble(aacBytes, makeSlide, mp2));
     this.noise = 0.02;
   }
 

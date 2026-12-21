@@ -65,14 +65,14 @@ De app heeft onderin zes tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart**
 - **Luchtvaartradio** (Kaart → Vliegtuigen, AM 118–137 MHz): de frequenties van alle Nederlandse vliegvelden (Schiphol, Rotterdam, Eindhoven, Eelde, Maastricht, Lelystad, de kleine velden en de militaire bases), plus Amsterdam Info, Dutch Mil Info en de noodfrequentie, of een eigen frequentie. Kanalen in de 8,33 kHz-indeling (zoals 118,705) worden naar de echte frequentie omgerekend. In stiltes springt de dongle even naar 1090 MHz om de vliegtuigen op de kaart bij te werken (uit te zetten).
 - **APRS** (Kaart → 📡 APRS, 144,800 MHz, AFSK 1200): radioamateurs met hun symbool (auto, fiets, huis, weerstation, digipeater), tekst, snelheid en spoor. Ondersteunt gewone, gecomprimeerde en Mic-E-posities, objecten en status. Test: `npm run test:aprs`.
 - **POCSAG** (Meldingen, standaard 439,9875 MHz DAPNET): pagerberichten op 512, 1200 en 2400 baud tegelijk, als tekst of cijfers, met capcode. Meerdere frequenties binnen ongeveer 800 kHz worden tegelijk gedecodeerd. Test: `npm run test:pocsag`.
-- **ACARS** (Meldingen, 131,525 / 131,725 / 131,825 MHz tegelijk): tekstberichten van en naar vliegtuigen, met registratie, vluchtnummer en wat het label betekent; staat het vliegtuig op de kaart, dan spring je erheen. Test: `npm run test:acars`.
+- **ACARS** (Kaart → Vliegtuigen, 131,525 / 131,725 / 131,825 MHz tegelijk): tekstberichten van en naar vliegtuigen, met registratie, vluchtnummer en wat het label betekent; staat het vliegtuig op de kaart, dan spring je erheen. Ook zwakke berichten: de decoder zoekt het begin van een bericht, demoduleert tegen de draaggolf en herstelt losse bitfouten met de pariteit en de CRC. Test: `npm run test:acars` (ook met een WAV-bestand als argument).
 - **Radiosondes** (Kaart → 🎈 Sondes, 400–406 MHz): Vaisala RS41-weerballonnen (zoals die van De Bilt). De app zoekt de band af in drie stappen, volgt de ballon (positie, hoogte, stijgsnelheid, wind, temperatuur na ongeveer een minuut kalibratie) en schat na het knappen waar hij landt. Test: `npm run test:sonde`.
 - **Signaalsterkte** (Kaart → 📶 Sterkte): meet al lopend of rijdend hoe sterk de zender waar je naar luistert binnenkomt en tekent dat als kleurenspoor, bewaard per frequentie. Het niveau is het vermogen in het kanaal min de versterking (die staat dan vast), dus sporen van verschillende dagen zijn onderling te vergelijken zolang je dezelfde antenne gebruikt. Test: `npm run test:strength`.
 - **P2000** (Meldingen, 169,650 MHz FLEX): meldingen van brandweer, ambulance en politie als tekst, met capcodes, kleur per dienst en een zoekfilter.
 - **433 MHz** (Meldingen): bandenspanningssensoren (TPMS) van Renault/Dacia, Citroën/Peugeot, Hyundai/Kia (VDO), Ford, Toyota en Honda/Hyundai (TRW), en thermometers van het type Nexus, Rubicson, Prologue en Alecto, knoppen/deurbellen/sensoren met EV1527 of PT2262, en KlikAanKlikUit.
-- **868 MHz** (Meldingen): weerstations en sensoren van Bresser, Fine Offset/Ecowitt/Froggit, LaCrosse en TFA, energiemeters EMT7110, alarmsensoren van Olympia Protect en Visonic PowerCode, en gas-, water- en warmtemeters met wireless M-Bus (mode T, C en S). Versleutelde meterstanden blijven dicht; je ziet dan alleen merk, soort en meternummer.
+- **868 MHz** (Meldingen): weerstations en sensoren van Bresser, Fine Offset/Ecowitt/Froggit, LaCrosse en TFA, energiemeters EMT7110, alarmsensoren van Olympia Protect en Visonic PowerCode, en gas-, water- en warmtemeters met wireless M-Bus (mode T, C en S). Van TP-Link Tapo (hub, sensoren, knoppen) herkent de app de berichten en het adres; de inhoud is versleuteld. Versleutelde meterstanden blijven dicht; je ziet dan alleen merk, soort en meternummer.
 
-De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism`, `test:tpms` (de laatste drie ook met een bestand als argument). TPMS is getest op echte opnames uit rtl_433_tests (verwacht in `/tmp/r433/rtl_433_tests`, anders overgeslagen); POCSAG, ACARS en de RS41 alleen met zelfgemaakte signalen. ACARS volgt de werkwijze van acarsdec, de RS41 de beschrijving in rs1729/RS. De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
+De decoders zijn getest met echte opnames waar die er zijn (ADS-B: `testfiles/modes1.bin` van dump1090; 433 MHz: opnames uit [rtl_433_tests](https://github.com/merbanan/rtl_433_tests)) en verder met zelfgemaakte signalen. Testscripts: `npm run test:rds`, `test:adsb`, `test:ais`, `test:p2000`, `test:ism`, `test:tpms` (de laatste drie ook met een bestand als argument). TPMS is getest op echte opnames uit rtl_433_tests (verwacht in `/tmp/r433/rtl_433_tests`, anders overgeslagen); POCSAG en de RS41 alleen met zelfgemaakte signalen, ACARS ook met de testopname van acarsdec (`test.wav`). De RS41 volgt de beschrijving in rs1729/RS. De protocolbeschrijvingen volgen dump1090, multimon-ng (FLEX) en rtl_433; er is geen code van overgenomen.
 
 ### Weersatellieten (Meteor-M)
 
@@ -91,11 +91,13 @@ Tabblad **Ruimte** → 🧑‍🚀 ISS: wanneer het ruimtestation overkomt (met 
 
 Op het tabblad Radio schakel je bovenin tussen **FM / AM** en **DAB+**. "Zoek DAB+ zenders" loopt alle kanalen van band III (5A t/m 13F) af, in ongeveer een minuut, en bewaart de gevonden ensembles en zenders. Tik op een zender om te luisteren; je ziet naam, ensemble, kanaal, genre, bitrate en hoe goed de ontvangst is, plus wat er nu speelt (dynamic label) en de plaatjes die de zender meestuurt (MOT slideshow, vaak de albumhoes). Die staan ook op het vergrendelscherm. De PAD-decoder (`src/dab/pad.js`) heeft een eigen test: `npm run test:pad`.
 
-De hele ontvanger draait in de browser, in een web worker (`src/dab/`): OFDM (mode I, 2,048 MS/s, synchronisatie op het nulsymbool, frequentiecorrectie via het cyclisch prefix en het fasereferentiesymbool), DQPSK, frequentie- en tijd-deinterleaving, Viterbi, energy dispersal, de FIC (FIG 0/0, 0/1, 0/2, 0/17, 1/0, 1/1) en de DAB+-superframes (fire code, Reed-Solomon, AU-CRC's). Het HE-AAC-geluid (960-sample frames) speelt Chrome af via WebCodecs. Alleen DAB+ wordt afgespeeld; oude DAB-zenders (MP2) niet.
+De hele ontvanger draait in de browser, in een web worker (`src/dab/`): OFDM (mode I, 2,048 MS/s, synchronisatie op het nulsymbool, frequentiecorrectie via het cyclisch prefix en het fasereferentiesymbool), DQPSK, frequentie- en tijd-deinterleaving, Viterbi, energy dispersal, de FIC (FIG 0/0, 0/1, 0/2, 0/17, 1/0, 1/1) en de DAB+-superframes (fire code, Reed-Solomon, AU-CRC's). Het HE-AAC-geluid (960-sample frames) speelt Chrome af via WebCodecs. Klassieke DAB-zenders (MP2, in de lijst herkenbaar aan "MP2") speelt de app ook af, met een eigen MPEG Layer II-decoder (`src/dab/mp2.js`, 48 en 24 kHz) omdat browsers dat formaat niet kennen. Ook hun ongelijke foutbescherming (UEP), radiotekst en plaatjes worden ondersteund. Beschadigde schaalfactoren, de bekende "kwetter" van DAB bij slechte ontvangst, worden met de ScF-CRC herkend en vervangen.
 
 Getest met een eigen DAB+-zender in software (`src/dab/modulator.js`, ook gebruikt voor de demo): `npm run test:dab` werkt tot 6 dB SNR, met frequentiefouten van kHz'en en een klokfout van de dongle. Er waren geen echte DAB-opnames beschikbaar, dus op een echte zender is het nog niet getest. De tabellen uit ETSI EN 300 401 en TS 102 563 zijn nagelopen met [DAB-Radio](https://github.com/williamyang98/DAB-Radio) (MIT).
 
-In de demo zendt een gesimuleerd ensemble "PocketSDR Demo" op kanaal 12C met drie zenders die een kort muziekje spelen.
+MP2 heeft een eigen test: `npm run test:mp2`, met geluid van de encoder [TwoLAME](https://www.twolame.org) vergeleken met wat ffmpeg ervan maakt (`scripts/mp2-reference.json`). Eenmalig ook getest met de zendsoftware van [Opendigitalradio](https://www.opendigitalradio.org) (ODR-DabMux en ODR-DabMod): alle 64 UEP-profielen kwamen foutloos door. Met een echte MP2-zender uit de lucht is het nog niet getest.
+
+In de demo zendt een gesimuleerd ensemble "PocketSDR Demo" op kanaal 12C met drie DAB+-zenders en een klassieke DAB-zender (Demo Retro) die een kort muziekje spelen.
 
 ### Structuur
 
@@ -110,7 +112,8 @@ src/adsb.js           ADS-B / Mode S
 src/ais.js            AIS (GMSK, HDLC)
 src/aprs.js           APRS (AFSK 1200, AX.25, posities en Mic-E)
 src/pocsag.js         POCSAG-pagers
-src/acars.js          ACARS (AM, MSK 2400)
+src/acars.js          ACARS (berichten, demo)
+src/acars-demod.js    ACARS-demodulator (AM, MSK 2400) met foutherstel
 src/sonde.js          radiosondes (RS41: GFSK, Reed-Solomon, GPS)
 src/tpms.js           bandenspanningssensoren
 src/lrpt/             weersatellieten (Meteor-M LRPT): demodulator, foutcorrectie, beeld, worker en demo
@@ -120,10 +123,11 @@ src/ism.js            433 MHz-apparaten (pulsen meten + protocollen)
 src/strength.js       signaalsterkte meten, koppelen aan GPS en bewaren
 src/srd.js            868 MHz-ontvanger (twee kanalen, FSK en OOK)
 src/fsk.js            FSK-bursts vinden en bits lezen
+src/tapo.js           radioverbinding van TP-Link Tapo
 src/srd-protocols.js  868 MHz-weerstations en alarmsensoren
 src/wmbus.js          wireless M-Bus (gas-, water- en warmtemeters)
 src/recorder.js       opnemen en opnames bewaren
-src/dab/              DAB+-ontvanger (OFDM, FIC, Viterbi, Reed-Solomon, superframes), worker, speler en demozender
+src/dab/              DAB+-ontvanger (OFDM, FIC, Viterbi, Reed-Solomon, superframes, MP2), worker, speler en demozender
 src/ui/               DAB+, kaart, luchtvaartradio, meldingen en opnamelijst
 wasm/mbelib/          broncode van mbelib + lijm voor de WebAssembly-build
 scripts/              build-mbelib.sh, zelftest (npm run test:digital), testen op opnames
@@ -132,5 +136,4 @@ public/               manifest, service worker, iconen
 
 ## Volgende stappen
 
-- DAB+: oude DAB-zenders (MP2)
 - Eventueel een native Android-versie voor ontvangen op de achtergrond

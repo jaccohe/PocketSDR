@@ -17,12 +17,15 @@ let signal = 0;
 // Every tune gets a new number. Results carry it, so the page can ignore what
 // is still coming from the channel it just left.
 let gen = 0;
-const post = (msg, transfer = []) => postMessage({ ...msg, gen }, transfer);
+// The same for every choice of a station, for the sound of the one before.
+let pick = 0;
+const post = (msg, transfer = []) => postMessage({ ...msg, gen, pick }, transfer);
 
 function makeDecoder() {
   return new DabDecoder({
     onEnsemble: (snap) => post({ type: 'ensemble', snap }),
     onAu: (au, cfg) => post({ type: 'au', au, cfg }, [au.buffer]),
+    onPcm: (pcm) => post({ type: 'pcm', pcm }, pcm.channels.map((c) => c.buffer)),
     onGap: (seconds) => post({ type: 'gap', seconds }),
     onStatus: (status) => post({ type: 'status', status: { ...status, load } }),
     onDls: (text) => post({ type: 'dls', text }),
@@ -31,7 +34,7 @@ function makeDecoder() {
 }
 
 // Demo cover art, drawn here so the demo needs no image files.
-const COLORS = { 0x8f11: ['#ff5f6d', '#ffc371'], 0x8f12: ['#1d2b64', '#5b86e5'], 0x8f13: ['#3a1c71', '#d76d77'] };
+const COLORS = { 0x8f11: ['#ff5f6d', '#ffc371'], 0x8f12: ['#1d2b64', '#5b86e5'], 0x8f13: ['#3a1c71', '#d76d77'], 0x8f14: ['#5a3f37', '#c79081'] };
 async function makeSlide({ sid, label, artist, title, k }) {
   if (typeof OffscreenCanvas === 'undefined') return null;
   const c = new OffscreenCanvas(320, 240);
@@ -98,13 +101,14 @@ onmessage = (e) => {
       decoder.reset();
       break;
     case 'select':
+      pick = m.pick;
       decoder.selectService(m.sid);
       break;
     case 'demo':
       clearInterval(demoTimer);
       demo = null;
       if (m.on) {
-        demo = new DemoTransmitter(m.aac, makeSlide);
+        demo = new DemoTransmitter(m.aac, makeSlide, m.mp2);
         demoTimer = setInterval(demoTick, 96);
       }
       decoder.reset();

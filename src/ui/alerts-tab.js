@@ -5,6 +5,7 @@ import { SERVICE_NAMES } from '../flex.js';
 import { pocsagCenter, pocsagFits, POCSAG_FREQS } from '../pocsag.js';
 import { bindLogic } from './logic.js';
 import { OTHER, meterMain } from '../srd.js';
+import { fToC, cToF } from '../ism.js';
 
 const KINDS = {
   p2000: { job: 'p2000', start: '▶ Start P2000', seg: 'segP2000', panel: 'p2000Panel' },
@@ -43,6 +44,8 @@ export function bindAlertsTab(app) {
   let kind = KINDS[s.alertKind] ? s.alertKind : 'p2000';
   s.p2000Services ??= ['fire', 'ambulance', 'police', 'heli', 'rescue', 'other'];
   s.ismNames ??= {};
+  s.ismFahrenheit ??= {};
+  app.ism.fahrenheit = new Set(Object.keys(s.ismFahrenheit));
   let messages = [];
   try {
     messages = JSON.parse(localStorage.getItem(P2000_KEY) ?? '[]');
@@ -248,8 +251,9 @@ export function bindAlertsTab(app) {
       }
     } catch { /* start empty */ }
   }
-  function saveIsm(band = cur) {
-    if (band.timer) return;
+  function saveIsm(band = cur, soon = false) {
+    if (band.timer && soon) clearTimeout(band.timer);
+    else if (band.timer) return;
     band.timer = setTimeout(() => {
       band.timer = 0;
       const snap = { ...band.rx.snapshot(), events: band.events.slice(0, 100) };
@@ -262,7 +266,7 @@ export function bindAlertsTab(app) {
           for (const d of snap.devices) if (d.history) d.history = d.history.slice(d.history.length >> 1);
         }
       }
-    }, 5000);
+    }, soon ? 0 : 5000);
   }
 
   function sensorName(d) {
@@ -271,6 +275,8 @@ export function bindAlertsTab(app) {
     const kind = d.temperature === undefined && d.rain !== undefined ? 'Regenmeter' : d.wind !== undefined ? 'Windmeter' : 'Thermometer';
     return `${kind} ${d.id}`;
   }
+
+  const homeName = (d) => s.ismNames[d.key] || `${d.model}${d.beacon ? ' (waarschijnlijk de hub)' : ''}`;
 
   const num = (v, digits = 1, min = 0) => v.toLocaleString('nl-NL', { minimumFractionDigits: min, maximumFractionDigits: digits });
   /** The big number on a sensor's card. */
@@ -416,6 +422,26 @@ export function bindAlertsTab(app) {
       li.append(name, val, meta);
       ml.append(li);
     }
+    // Smart home links the app recognises but can't read.
+    const home = devs.filter((d) => d.kind === 'home').sort((a, b) => stale(a) - stale(b) || b.count - a.count).slice(0, 40);
+    const hl = $('homeList');
+    hl.replaceChildren();
+    for (const d of home) {
+      const li = document.createElement('li');
+      if (now - d.seen < 3000) li.classList.add('fresh');
+      if (stale(d)) li.classList.add('stale');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => openSensor(d.key));
+      const name = document.createElement('span');
+      name.textContent = homeName(d);
+      const val = document.createElement('span');
+      val.className = 'locked';
+      val.textContent = '🔒 versleuteld';
+      const meta = document.createElement('small');
+      meta.textContent = `${d.id} · ${ago(d.seen)} · ${d.count}×`;
+      li.append(name, val, meta);
+      hl.append(li);
+    }
     const ul = $('ismEvents');
     ul.replaceChildren();
     for (const e of events.slice(0, 50)) {
@@ -503,6 +529,10 @@ export function bindAlertsTab(app) {
         what.textContent = `${f.d.icon} ${s.ismNames[f.d.key] || `${f.d.model} ${f.d.maker}`}`;
         val.textContent = main ? `${num(main.v, main.digits)} ${main.unit}` : f.d.encrypted ? '🔒' : '';
         li.addEventListener('click', () => openSensor(f.d.key));
+      } else if (f.d.kind === 'home') {
+        what.textContent = `🏠 ${homeName(f.d)}`;
+        val.textContent = '🔒';
+        li.addEventListener('click', () => openSensor(f.d.key));
       } else {
         what.textContent = `🔘 ${f.d.model} ${f.d.code ?? ''}`;
         val.textContent = `${f.d.count}×`;
@@ -515,13 +545,14 @@ export function bindAlertsTab(app) {
       section('New', fresh.length, '🆕'),
       section('Sensors', sensors.length, '🌡'),
       section('Meters', meters.length, '🔢'),
+      section('Home', home.length, '🏠'),
       section('Events', events.length, '🔘'),
       section('Tyres', tyres.length, '🚗'),
       section('Unknown', unknown.length, '❓'),
     ].filter(Boolean);
     $('ismSummary').textContent = parts.join('   ');
     const running = running0();
-    const nothing = !sensors.length && !events.length && !tyres.length && !meters.length && !unknown.length;
+    const nothing = !sensors.length && !events.length && !tyres.length && !meters.length && !home.length && !unknown.length;
     let st = '';
     if (cur === BANDS.srd && running) {
       st = nothing
@@ -616,6 +647,9 @@ export function bindAlertsTab(app) {
     $('ismChart').hidden = false;
     const tyre = d.kind === 'tpms';
     $('ismDlgSignal').hidden = !d.packet;
+    const unit = $('ismDlgUnit');
+    unit.hidden = d.kind !== 'sensor' || d.temperature === undefined;
+    unit.textContent = s.ismFahrenheit[openKey] ? '✓ Sensor zendt °F' : '🌡 Sensor zendt °F?';
     $('ismDlgTitle').textContent = tyre ? tyreName(d) : sensorName(d);
     for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
     const now = Date.now();
@@ -674,7 +708,7 @@ export function bindAlertsTab(app) {
 
   function renderSrd(d) {
     $('ismDlgSignal').hidden = !d.packet;
-    $('ismDlgTitle').textContent = d.kind === 'meter' ? `${d.icon} ${s.ismNames[d.key] || d.model}` : sensorName(d);
+    $('ismDlgTitle').textContent = d.kind === 'meter' ? `${d.icon} ${s.ismNames[d.key] || d.model}` : d.kind === 'home' ? homeName(d) : sensorName(d);
     for (const b of document.querySelectorAll('#ismRange button')) b.classList.toggle('on', Number(b.dataset.ms) === range);
     const list = metricsOf(d);
     const m = list.find((x) => x.id === metric) ?? list[0];
@@ -696,7 +730,8 @@ export function bindAlertsTab(app) {
     const vs = pts.map((p) => p[1]);
     const f = (v) => `${num(v, m.decimals)}${m.unit}`;
     let st = 'Nog geen metingen in deze periode.';
-    if (!m) st = d.encrypted ? 'Deze meter versleutelt zijn stand. Alleen de eigenaar en de netbeheerder kunnen hem lezen.' : 'Deze meter zendt geen stand die de app kan lezen.';
+    if (d.kind === 'home') st = 'Deze berichten zijn versleuteld. Je ziet dat het apparaat er is en wanneer het zendt, niet wat het meet. Vergelijk het adres met het MAC-adres in de Tapo-app om te zien of het van jou is.';
+    else if (!m) st = d.encrypted ? 'Deze meter versleutelt zijn stand. Alleen de eigenaar en de netbeheerder kunnen hem lezen.' : 'Deze meter zendt geen stand die de app kan lezen.';
     else if (pts.length && m.total) st = `Nu ${f(vs[vs.length - 1])} · in deze periode ${f(Math.max(0, vs[vs.length - 1] - vs[0]))} erbij`;
     else if (pts.length) st = `Laatste ${f(vs[vs.length - 1])} · laagste ${f(Math.min(...vs))} · hoogste ${f(Math.max(...vs))}`;
     if (m?.id === 'w' && d.gust !== undefined) st += ` · windstoten nu ${num(d.gust)} km/h`;
@@ -707,7 +742,7 @@ export function bindAlertsTab(app) {
       x.returnTemp !== undefined && `retour ${num(x.returnTemp)} °C`, x.power !== undefined && x.volume !== undefined && `${num(x.power)} W`,
     ].filter(Boolean);
     $('ismDlgMeta').textContent = [
-      d.kind === 'meter' ? `${d.maker} · meternummer ${d.id}` : `${d.model} · id ${d.id}${d.channel !== undefined ? ` · kanaal ${d.channel}` : ''}`,
+      d.kind === 'meter' ? `${d.maker} · meternummer ${d.id}` : `${d.model} · ${d.kind === 'home' ? 'adres' : 'id'} ${d.id}${d.channel !== undefined ? ` · kanaal ${d.channel}` : ''}`,
       ...more,
       `${d.count}× gehoord, eerst ${new Date(d.first).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`,
     ].join(' · ');
@@ -839,10 +874,29 @@ export function bindAlertsTab(app) {
     renderSensor();
     renderIsm();
   });
+  // Some cheap thermometers send °F where a Nexus sends °C (74,7 is really
+  // 23,7 °C). Marking one converts what we have and everything that follows.
+  $('ismDlgUnit').addEventListener('click', () => {
+    const d = cur.rx.devices.get(openKey);
+    if (!d || d.temperature === undefined) return;
+    const on = !s.ismFahrenheit[openKey];
+    const conv = on ? fToC : cToF;
+    if (on) s.ismFahrenheit[openKey] = true;
+    else delete s.ismFahrenheit[openKey];
+    cur.rx.fahrenheit = new Set(Object.keys(s.ismFahrenheit));
+    d.temperature = conv(d.temperature);
+    for (const p of d.history ?? []) if (p[1] !== null) p[1] = conv(p[1]);
+    app.save();
+    saveIsm(cur, true);
+    renderSensor();
+    renderIsm();
+  });
   $('ismDlgForget').addEventListener('click', () => {
     if (!confirm('Dit apparaat en zijn geschiedenis vergeten?')) return;
     cur.rx.devices.delete(openKey);
     delete s.ismNames[openKey];
+    delete s.ismFahrenheit[openKey];
+    cur.rx.fahrenheit.delete(openKey);
     app.save();
     saveIsm();
     dlg.close();
