@@ -342,6 +342,48 @@ export function fingerprint(packet) {
   return { key: `${pulses.map(bin).join(',')}/${gaps.map(bin).join(',')}/${size}`, pulses, gaps, n };
 }
 
+/**
+ * A guess at the bits of an unknown packet. With two pulse widths: pulse
+ * width coding (long pulse = 1). Else with two gap widths: pulse distance
+ * coding (long gap = 1). A gap well above the longest data gap starts a new
+ * row. Returns the rows, most frequent first: { bits, hex, count, coding }.
+ */
+export function guessBits(packet, f = fingerprint(packet)) {
+  if (!f) return [];
+  let coding;
+  let bit;
+  if (f.pulses.length >= 2) {
+    const mid = (f.pulses[0] + f.pulses[1]) / 2;
+    coding = 'pulsbreedte';
+    bit = (p) => (p[0] > mid ? 1 : 0);
+  } else if (f.gaps.length >= 2) {
+    const mid = (f.gaps[0] + f.gaps[1]) / 2;
+    coding = 'pauzelengte';
+    bit = (p) => (p[1] > mid ? 1 : 0);
+  } else return [];
+  const brk = Math.max(...f.gaps) * 1.6;
+  const rows = [];
+  let row = '';
+  packet.forEach((p, i) => {
+    // In pulse distance coding the gap after the last pulse of a row is the break, not a bit.
+    if (coding === 'pulsbreedte' || p[1] <= brk) row += bit(p);
+    if (p[1] > brk || i === packet.length - 1) {
+      if (row.length >= 8) rows.push(row);
+      row = '';
+    }
+  });
+  const counts = new Map();
+  for (const r of rows) counts.set(r, (counts.get(r) ?? 0) + 1);
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+    .slice(0, 3)
+    .map(([bits, count]) => {
+      let hex = '';
+      for (let i = 0; i < bits.length; i += 4) hex += parseInt(bits.slice(i, i + 4).padEnd(4, '0'), 2).toString(16).toUpperCase();
+      return { bits, hex, count, coding };
+    });
+}
+
 // ---------- Receiver ----------
 
 export class IsmReceiver {
@@ -460,7 +502,9 @@ export class IsmReceiver {
       u.seen = now;
       return;
     }
-    this.unknown.set(f.key, { ...f, count: (u?.count ?? 0) + 1, seen: now, first: u?.first ?? now });
+    // Keep the last few packets, to show their bits and to copy them for analysis.
+    const packets = [...(u?.packets ?? []), p.map(([a, b]) => [Math.round(a), Math.round(b)])].slice(-3);
+    this.unknown.set(f.key, { ...f, count: (u?.count ?? 0) + 1, seen: now, first: u?.first ?? now, packets, rows: guessBits(p, f) });
     if (this.unknown.size > 60) {
       const oldest = [...this.unknown.values()].sort((a, b) => a.seen - b.seen)[0];
       this.unknown.delete(oldest.key);
@@ -508,6 +552,19 @@ function nexusPacket(id, channel, temp, hum) {
   return out;
 }
 
+/** A thermometer the app doesn't know (for the demo of 'Nog niet herkend'). */
+function unknownPacket(seed) {
+  const bits = [];
+  for (let i = 0; i < 37; i++) bits.push(i < 12 ? (0xa5c >> (11 - i)) & 1 : (seed >> (i % 8)) & 1);
+  const out = [];
+  for (let r = 0; r < 6; r++) {
+    for (const b of bits) out.push([540, b ? 4410 : 2200]);
+    out.push([540, 9000]);
+  }
+  out[out.length - 1][1] = 30000;
+  return out;
+}
+
 function ev1527Packet(code) {
   const T = 350;
   const out = [];
@@ -538,6 +595,7 @@ export function ismDemo(amplitude = 0.2) {
       const t = nextSensor / rate;
       let p;
       if (k % 5 === 4) p = ev1527Packet(0x5a3c18);
+      else if (k % 10 === 2) p = unknownPacket(Math.round(t));
       else if (k % 2) p = nexusPacket(83, 2, 7.5 + Math.sin(t / 60) * 2, 82);
       else p = nexusPacket(181, 1, 19.4 + Math.sin(t / 90), 54);
       let s = nextSensor;
