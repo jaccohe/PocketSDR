@@ -401,3 +401,7 @@ footer { padding: 1rem; }
 .sweep-top-list .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sweep-top-list .n small { display: block; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .sweep-top-list .r { flex: none; font-variant-numeric: tabular-nums; color: var(--ok); font-weight: 700; }
+
+.msg .bits { font-family: ui-monospace, monospace; font-size: .85rem; white-space: pre-wrap; word-break: break-all; margin-top: .3rem; }
+.msg button.small { margin-top: .4rem; font-size: .8rem; padding: .3rem .6rem; }
+.msg .bits-how { display: block; opacity: .7; }

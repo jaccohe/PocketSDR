@@ -328,6 +328,29 @@ export function bindAlertsTab(app) {
       text.className = 'msg-text';
       text.textContent = `Pulsen ${us(u.pulses)} µs, pauzes ${us(u.gaps)} µs, ${u.n} pulsen per bericht`;
       li.append(head, text);
+      if (u.rows?.length) {
+        // The bits, as far as the app can guess them: what changes when the temperature changes or a button is pressed?
+        const bits = document.createElement('div');
+        bits.className = 'bits';
+        bits.textContent = u.rows.map((r) => `${r.hex}  (${r.bits.length} bits${r.count > 1 ? `, ${r.count}×` : ''})`).join('\n');
+        const how = document.createElement('small');
+        how.className = 'bits-how';
+        how.textContent = `Bits gegokt op ${u.rows[0].coding}`;
+        li.append(bits, how);
+      }
+      const copy = document.createElement('button');
+      copy.className = 'secondary small';
+      copy.textContent = '📋 Kopieer voor analyse';
+      copy.addEventListener('click', async () => {
+        const text = JSON.stringify({ pocketsdr: 'ism-unknown', pulses: u.pulses, gaps: u.gaps, rows: (u.rows ?? []).map((r) => r.hex), packets: u.packets });
+        try {
+          await navigator.clipboard.writeText(text);
+          copy.textContent = '✓ Gekopieerd, plak het in de chat';
+        } catch {
+          prompt('Kopieer deze tekst:', text);
+        }
+      });
+      li.append(copy);
       uk.append(li);
     }
     const running = app.job === 'ism';
