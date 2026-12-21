@@ -206,6 +206,9 @@ export function readRecords(b) {
 
 const ELL = { 0x8c: 2, 0x8d: 8, 0x8e: 10, 0x8f: 16 };
 
+// The security mode in a wireless M-Bus header names the cipher.
+const WMBUS_CIPHER = { 1: 'AES-128 (modus 1)', 4: 'DES', 5: 'AES-128', 7: 'AES-128', 13: 'AES-128 (TLS)' };
+
 /** What comes after the address: { encrypted } or { values }, or nothing we know. */
 function application(b) {
   let p = 0;
@@ -213,7 +216,7 @@ function application(b) {
     const ci = b[p];
     if (ELL[ci]) {
       const sn = ci === 0x8d ? p + 3 : ci === 0x8f ? p + 11 : 0;
-      if (sn && b[sn + 3] >> 5) return { encrypted: true };
+      if (sn && b[sn + 3] >> 5) return { encrypted: true, cipher: WMBUS_CIPHER[(b[sn + 3] >> 5) & 7] };
       p += 1 + ELL[ci];
     } else if (ci === 0x90) p += 2 + b[p + 1];
     else if (ci === 0x7a || ci === 0x72) {
@@ -223,7 +226,7 @@ function application(b) {
       // The meter behind a radio module has its own address in the long header.
       const inner = long ? b.subarray(p + 1, p + 9) : null;
       const mode = b[cw + 1] & 0x1f;
-      return { inner, encrypted: mode !== 0, values: mode ? undefined : readRecords(b.subarray(cw + 2)) };
+      return { inner, encrypted: mode !== 0, cipher: WMBUS_CIPHER[mode], values: mode ? undefined : readRecords(b.subarray(cw + 2)) };
     } else if (ci === 0x78) return { encrypted: false, values: readRecords(b.subarray(p + 1)) };
     else return {};
   }
@@ -256,6 +259,7 @@ export function parseTelegram(b, mode, complete = true) {
   return {
     kind: 'meter', model: name, icon, id, maker: MAKERS[code] ?? code, mode, type,
     ...(app.encrypted === undefined ? {} : { encrypted: app.encrypted }),
+    ...(app.encrypted && app.cipher ? { cipher: app.cipher } : {}),
     ...(app.values && Object.keys(app.values).length ? { values: app.values } : {}),
   };
 }
