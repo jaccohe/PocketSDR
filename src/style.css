@@ -221,6 +221,11 @@ footer { padding: 1rem; }
 .map-btn.on { color: var(--accent); border-color: var(--accent); }
 .map-count { position: absolute; right: .6rem; top: .6rem; z-index: 500; padding: .25rem .55rem; border-radius: 999px; background: rgba(13,17,23,.85); border: 1px solid var(--line); font-size: .75rem; }
 .map-count:empty { display: none; }
+.alt-legend { position: absolute; left: .6rem; bottom: .6rem; z-index: 500; width: 11.5rem; padding: .3rem .55rem .25rem; border-radius: .5rem; background: rgba(13,17,23,.85); border: 1px solid var(--line); font-size: .62rem; color: var(--muted); pointer-events: none; }
+.alt-legend i { display: block; height: .4rem; border-radius: 999px; }
+.alt-legend div { display: flex; justify-content: space-between; margin-top: .15rem; font-variant-numeric: tabular-nums; }
+.runway-label { display: grid; place-items: center; color: #9fb0c3; font-size: .62rem; font-weight: 600; white-space: nowrap; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
+.runway-label.busy { color: #fff; font-size: .72rem; }
 .target { background: none; border: 0; }
 .target svg { display: block; overflow: visible; filter: drop-shadow(0 0 2px rgba(0,0,0,.9)); }
 .target-label { color: var(--text); font-size: .68rem; font-weight: 600; white-space: nowrap; text-shadow: 0 0 3px #000, 0 0 3px #000; position: absolute; left: 22px; top: 2px; pointer-events: none; }
