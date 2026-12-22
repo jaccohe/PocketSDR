@@ -599,10 +599,15 @@ export class IsmReceiver {
   device(d) {
     this.stats.decoded++;
     const now = Date.now();
-    const key = this.prefix + (d.kind === 'sensor' ? `${d.model}:${d.id}:${d.channel}` : d.kind === 'tpms' ? `tpms:${d.model}:${d.id}` : d.kind === 'meter' ? `meter:${d.maker}:${d.id}` : `${d.model}:${d.code}`);
+    const key = this.prefix + (d.kind === 'sensor' ? `${d.model}:${d.id}:${d.channel}` : d.kind === 'tpms' ? `tpms:${d.model}:${d.id}` : d.kind === 'meter' ? `meter:${d.maker}:${d.id}` : d.kind === 'key' ? `key:${d.model}:${d.id}` : `${d.model}:${d.code}`);
     let dev = this.devices.get(key);
     const isNew = !dev;
     // A button press repeats for a while; count it once per second.
+    // A key fob repeats while the button is held; one press per 1.5 s.
+    if (dev && d.kind === 'key' && dev.button === d.button && now - dev.seen < 1500) {
+      dev.seen = now;
+      return;
+    }
     if (dev && d.kind === 'button' && dev.state === d.state && now - dev.seen < 1000) {
       dev.seen = now;
       return;

@@ -343,6 +343,35 @@ export function bindAlertsTab(app) {
 
   const running0 = () => isBand() && app.job === KINDS[kind].job;
 
+  const keyLabel = (d) => (d.model === 'Ford' ? 'Ford-autosleutel' : `Afstandsbediening ${d.id}`);
+  const keyType = (d) => (d.model === 'KeeLoq' ? 'KeeLoq: autosleutel, alarm, garagedeur of hek' : d.model === 'Ford' ? 'Ford' : d.model);
+  function nameKey(d) {
+    const n = prompt('Naam voor deze sleutel of afstandsbediening (bijvoorbeeld Mijn auto of Garagedeur buren)?', s.ismNames[d.key] ?? '');
+    if (n === null) return;
+    if (n.trim()) s.ismNames[d.key] = n.trim();
+    else delete s.ismNames[d.key];
+    app.save();
+    renderIsm();
+  }
+  /**
+   * A rolling (hopping) code: messages of the same length that differ in a
+   * quarter or more of their bits every time. A thermometer changes only a
+   * few bits between messages.
+   */
+  function rollingCode(u) {
+    const ms = (u.messages ?? []).filter((m) => m.bits.length >= 32);
+    const len = ms[0]?.bits.length;
+    const same = ms.filter((m) => m.bits.length === len);
+    if (same.length < 2) return false;
+    let sum = 0;
+    for (let i = 1; i < same.length; i++) {
+      let diff = 0;
+      for (let k = 0; k < len; k++) if (same[i].bits[k] !== same[i - 1].bits[k]) diff++;
+      sum += diff / len;
+    }
+    return sum / (same.length - 1) >= 0.15;
+  }
+
   function section(id, n, label) {
     $(`ismSec${id}`).hidden = !n;
     $(`ismCnt${id}`).textContent = n ? String(n) : '';
@@ -486,8 +515,45 @@ export function bindAlertsTab(app) {
       li.append(head, text);
       ul.append(li);
     }
+    // Car keys and other remotes with a rolling code.
+    const allUnknown = [...cur.rx.unknown.values()].filter((u) => u.count >= 2).sort((a, b) => b.seen - a.seen);
+    const rollers = allUnknown.filter(rollingCode).slice(0, 20);
+    const keys = devs.filter((d) => d.kind === 'key').sort((a, b) => b.seen - a.seen).slice(0, 40);
+    const kl = $('keyList');
+    kl.replaceChildren();
+    for (const d of keys) {
+      const li = document.createElement('li');
+      if (now - d.seen < 3000) li.classList.add('fresh');
+      if (stale(d)) li.classList.add('stale');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => nameKey(d));
+      const name = document.createElement('span');
+      name.textContent = `🔑 ${s.ismNames[d.key] || keyLabel(d)}`;
+      const val = document.createElement('span');
+      val.className = 'bar';
+      val.textContent = d.button !== undefined ? `knop ${d.button}` : '';
+      const meta = document.createElement('small');
+      meta.textContent = [keyType(d), d.id && `nr. ${d.id}`, `laatst ${dayLabel(d.seen)}${hhmmss(d.seen)}`, `${d.count}× ingedrukt`, d.battery === false && 'batterij bijna leeg'].filter(Boolean).join(' · ');
+      li.append(name, val, meta);
+      kl.append(li);
+    }
+    for (const u of rollers) {
+      const li = document.createElement('li');
+      if (stale(u)) li.classList.add('stale');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => openAnalyzer(`Afstandsbediening met wisselcode (${unkTitle(u)})`, asPackets(u.packets, u.seen), u.messages ?? [], { pulses: u.pulses, gaps: u.gaps, ...(u.fsk ? { fsk: true } : {}) }, u.log ?? []));
+      const name = document.createElement('span');
+      name.textContent = '🔑 Onbekende sleutel of afstandsbediening';
+      const val = document.createElement('span');
+      val.className = 'locked';
+      val.textContent = 'wisselcode';
+      const meta = document.createElement('small');
+      meta.textContent = [`autosleutel, garagedeur of hek? ${unkTitle(u)}`, `laatst ${dayLabel(u.seen)}${hhmmss(u.seen)}`, `${u.count}×`].join(' · ');
+      li.append(name, val, meta);
+      kl.append(li);
+    }
     // Devices the app can't decode yet: heard at least twice, a second or more apart.
-    const unknown = [...cur.rx.unknown.values()].filter((u) => u.count >= 2).sort((a, b) => b.seen - a.seen).slice(0, 20);
+    const unknown = allUnknown.filter((u) => !rollers.includes(u)).slice(0, 20);
     const uk = $('ismUnknown');
     uk.replaceChildren();
     const us = (xs) => xs.map((x) => x.toLocaleString('nl-NL')).join(' / ');
@@ -559,6 +625,10 @@ export function bindAlertsTab(app) {
         what.textContent = `🏠 ${homeName(f.d)}`;
         val.textContent = homeValue(f.d).locked ? (f.d.encrypted ? '🔒' : '') : homeValue(f.d).text;
         li.addEventListener('click', () => openSensor(f.d.key));
+      } else if (f.d.kind === 'key') {
+        what.textContent = `🔑 ${s.ismNames[f.d.key] || keyLabel(f.d)}`;
+        val.textContent = f.d.button !== undefined ? `knop ${f.d.button}` : `${f.d.count}×`;
+        li.addEventListener('click', () => nameKey(f.d));
       } else {
         what.textContent = `🔘 ${f.d.model} ${f.d.code ?? ''}`;
         val.textContent = `${f.d.count}×`;
@@ -573,12 +643,13 @@ export function bindAlertsTab(app) {
       section('Meters', meters.length, '🔢'),
       section('Home', home.length, '🏠'),
       section('Events', events.length, '🔘'),
+      section('Keys', keys.length + rollers.length, '🔑'),
       section('Tyres', tyres.length, '🚗'),
       section('Unknown', unknown.length, '❓'),
     ].filter(Boolean);
     $('ismSummary').textContent = parts.join('   ');
     const running = running0();
-    const nothing = !sensors.length && !events.length && !tyres.length && !meters.length && !home.length && !unknown.length;
+    const nothing = !sensors.length && !keys.length && !rollers.length && !events.length && !tyres.length && !meters.length && !home.length && !unknown.length;
     let st = '';
     if (cur === BANDS.srd && running) {
       st = nothing

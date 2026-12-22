@@ -407,6 +407,11 @@
         <summary><span id="ismEventsTitle">🔘 Knoppen en schakelaars</span><span class="count" id="ismCntEvents"></span></summary>
         <ul id="ismEvents" class="msg-list"></ul>
       </details>
+      <details class="ism-sec" id="ismSecKeys" data-sec="keys" open hidden>
+        <summary><span>🔑 Autosleutels en afstandsbedieningen</span><span class="count" id="ismCntKeys"></span></summary>
+        <p class="hint">Sleutels en afstandsbedieningen met een wisselcode (rolling code): de app herkent alleen het type, het vaste serienummer en de knop. De geheime code wordt niet ontcijferd of bewaard. Tik op een sleutel om hem een naam te geven.</p>
+        <ul id="keyList" class="tpms-list"></ul>
+      </details>
       <details class="ism-sec" id="ismSecTyres" data-sec="tyres" hidden>
         <summary><span>🚗 Banden van voorbijrijdende auto's</span><span class="count" id="ismCntTyres"></span></summary>
         <ul id="tpmsList" class="tpms-list"></ul>
@@ -419,7 +424,7 @@
       <details class="ism-sec info">
         <summary><span id="ismInfoTitle">ℹ️ Over 433 MHz</span></summary>
         <div id="ismInfo433">
-        <p class="hint">Op 433,92 MHz zenden draadloze thermometers, deurbellen, afstandsbedieningen en lichtschakelaars. Herkend worden thermometers van Oregon Scientific, LaCrosse (ook TFA), Hideki (ook TFA, Cresta en Bresser 5CH, met regen- en windmeters), Auriol (Lidl), Globaltronics, Bresser 3CH, inFactory, Conrad, Kedsum, Nexus, Rubicson, Prologue en Alecto, knoppen en sensoren met EV1527 of PT2262, KlikAanKlikUit en GS 558-rookmelders.</p>
+        <p class="hint">Op 433,92 MHz zenden draadloze thermometers, deurbellen, afstandsbedieningen en lichtschakelaars. Herkend worden thermometers van Oregon Scientific, LaCrosse (ook TFA), Hideki (ook TFA, Cresta en Bresser 5CH, met regen- en windmeters), Auriol (Lidl), Globaltronics, Bresser 3CH, inFactory, Conrad, Kedsum, Nexus, Rubicson, Prologue en Alecto, knoppen en sensoren met EV1527 of PT2262, KlikAanKlikUit en GS 558-rookmelders. Van autosleutels en andere afstandsbedieningen met een wisselcode worden KeeLoq (HCS200/HCS300, veel alarmsystemen, garagedeuren en hekken) en Ford herkend; andere sleutels met een wisselcode staan als onbekende afstandsbediening in de lijst.</p>
         <p class="hint">Ook de bandenspanningssensoren (TPMS) van auto's zenden hier, als de auto rijdt of net gestopt is: Renault/Dacia, Citroën/Peugeot, Hyundai/Kia en andere met VDO-sensoren, Ford, Toyota en Honda/Hyundai met TRW-sensoren.</p>
         <p class="hint">Veel weerstations met een buitenmast (Bresser, Fine Offset, Ecowitt) zenden op 868 MHz: kijk daarvoor onder 🏠 868.</p>
         </div>
