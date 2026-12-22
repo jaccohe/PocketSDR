@@ -126,16 +126,19 @@ export function decodePhase(raw) {
     const mw1 = (viw >> 7) & 0x7f;
     const len = (viw >> 14) & 0x7f;
     const mw2 = mw1 + len - 1;
+    // Raw data: address, vector and message words (21 data bits each, after error correction).
+    const hex = (x) => (x < 0 ? '------' : x.toString(16).toUpperCase().padStart(6, '0'));
+    const raw = [aw, viw, ...(mw2 < PHASE_WORDS && mw1 > 0 ? Array.from(w.subarray(mw1, mw2 + 1)) : [])].map(hex).join(' ');
     if (type === 5 || type === 0) {
       if (len < 2 || mw2 >= PHASE_WORDS || mw1 < voffset) continue;
       const text = alpha(w, mw1, mw2);
-      if (text !== null) pages.push({ capcode, type: 'alpha', text });
+      if (text !== null) pages.push({ capcode, type: 'alpha', text, raw });
     } else if (type === 2) {
-      pages.push({ capcode, type: 'tone', text: '' });
+      pages.push({ capcode, type: 'tone', text: '', raw });
     } else if (type === 3 || type === 4 || type === 7) {
       if (len < 1 || mw2 >= PHASE_WORDS) continue;
       const text = numeric(w, mw1, mw2);
-      if (text !== null) pages.push({ capcode, type: 'numeric', text });
+      if (text !== null) pages.push({ capcode, type: 'numeric', text, raw });
     }
   }
   return pages;
@@ -429,12 +432,17 @@ export class P2000Receiver {
     for (const p of f.pages) {
       if (p.type !== 'alpha' || !p.text) {
         const prev = merged[merged.length - 1];
-        if (prev && p.type === 'tone') prev.capcodes.push(p.capcode);
+        if (prev && p.type === 'tone') {
+          prev.capcodes.push(p.capcode);
+          prev.raw.push(p.raw);
+        }
         continue;
       }
       const same = merged.find((m) => m.text === p.text);
-      if (same) same.capcodes.push(p.capcode);
-      else merged.push({ text: p.text, capcodes: [p.capcode] });
+      if (same) {
+        same.capcodes.push(p.capcode);
+        same.raw.push(p.raw);
+      } else merged.push({ text: p.text, capcodes: [p.capcode], raw: [p.raw] });
     }
     // Capcodes without text right after a message belong to it.
     for (const m of merged) this.onMessage?.({ ...m, time: Date.now(), ...classifyP2000(m.text) });

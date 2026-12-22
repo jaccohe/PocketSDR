@@ -169,9 +169,11 @@ export class PocsagDecoder {
       return;
     }
     const cw = bchDecode(raw);
+    const word = (raw >>> 0).toString(16).toUpperCase().padStart(8, '0');
     if (cw < 0) {
       // Unreadable: a message word gets placeholders, an address is lost.
       if (this.msg) {
+        this.msg.words.push(word);
         this.msg.errors++;
         for (let i = 0; i < 20; i++) this.msg.bits.push(0);
       }
@@ -179,12 +181,14 @@ export class PocsagDecoder {
     }
     if (cw >>> 31) {
       if (!this.msg) return;
+      this.msg.words.push(word);
       for (let i = 30; i >= 11; i--) this.msg.bits.push((cw >>> i) & 1);
       if (this.msg.bits.length > 20 * 80) this.flush();
       return;
     }
     this.flush();
-    this.msg = { capcode: (((cw >>> 13) & 0x3ffff) << 3) | frame, func: (cw >>> 11) & 3, bits: [], errors: 0 };
+    // Raw data: the codewords as received (32 bits each, address first).
+    this.msg = { capcode: (((cw >>> 13) & 0x3ffff) << 3) | frame, func: (cw >>> 11) & 3, bits: [], errors: 0, words: [word] };
   }
 
   flush() {
@@ -192,7 +196,7 @@ export class PocsagDecoder {
     if (!m) return;
     this.msg = null;
     const c = decodeContent(m.func, m.bits, m.errors);
-    this.onMessage({ capcode: m.capcode, func: m.func, baud: this.baud, ...c });
+    this.onMessage({ capcode: m.capcode, func: m.func, baud: this.baud, raw: m.words.join(' '), ...c });
   }
 }
 

@@ -18,6 +18,7 @@ export const ISM_CENTER = ISM_FREQ - 300_000;
 
 const END_GAP_US = 20_000;
 const HISTORY_STEP = 2 * 60_000;
+const RAW_LOG = 30; // raw messages kept per device
 export const HISTORY_AGE = 7 * 24 * 3600_000;
 const HISTORY_MAX = 5100;
 
@@ -616,7 +617,17 @@ export class IsmReceiver {
     if (d.temperature !== undefined && this.fahrenheit.has(key)) d = { ...d, temperature: fToC(d.temperature) };
     dev = { ...dev, ...d, key, seen: now, count: (dev?.count ?? 0) + 1, first: dev?.first ?? now };
     // The signal itself, for the logic analyzer (not saved between visits).
-    if (this.lastPacket) dev.packet = { t: now, p: this.lastPacket.map(([a, b]) => [Math.round(a), Math.round(b)]) };
+    // Not for keys: that would show their rolling code.
+    if (this.lastPacket && d.kind !== 'key') dev.packet = { t: now, p: this.lastPacket.map(([a, b]) => [Math.round(a), Math.round(b)]) };
+    // Raw data of every message (the bits as heard, in hex), newest first.
+    // Keys only give what their decoder leaves visible.
+    const raw = d.raw ?? (d.kind !== 'key' && this.lastPacket ? guessBits(this.lastPacket)[0]?.hex : undefined);
+    if (raw) {
+      dev.raw = raw;
+      const log = (dev.rawLog = [...(dev.rawLog ?? [])]);
+      if (!log.length || log[0][1] !== raw || now - log[0][0] > 5000) log.unshift([now, raw]);
+      if (log.length > RAW_LOG) log.length = RAW_LOG;
+    }
     const point = this.historyPoint(d, dev, now);
     if (point) {
       // History: one point per 2 minutes for thermometers (they repeat

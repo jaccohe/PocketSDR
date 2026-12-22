@@ -29,6 +29,26 @@ function hhmmss(t) {
   return new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+/** A folded "Ruwe data" block; `lines` is one text or [time, text] pairs. */
+function rawBox(lines, label = 'Ruwe data') {
+  const box = document.createElement('details');
+  box.className = 'raw-box';
+  const sum = document.createElement('summary');
+  const many = Array.isArray(lines) && lines.length > 1;
+  sum.textContent = many ? `${label} (${lines.length} berichten)` : label;
+  const code = document.createElement('code');
+  code.textContent = Array.isArray(lines) ? lines.map(([t, x]) => `${hhmmss(t)}  ${spaced(x)}`).join('\n') : lines;
+  box.append(sum, code);
+  // Opening it is not a tap on the row it sits in.
+  box.addEventListener('click', (e) => e.stopPropagation());
+  return box;
+}
+
+/** Hex in pairs, easier to read: 1482EBF1E -> 14 82 EB F1 E. */
+function spaced(x) {
+  return /^[0-9A-F·]+$/i.test(x) ? x.replace(/(..)(?!$)/g, '$1 ') : x;
+}
+
 function dayLabel(t) {
   const d = new Date(t);
   const now = new Date();
@@ -126,6 +146,7 @@ export function bindAlertsTab(app) {
       caps.className = 'msg-caps';
       caps.textContent = `Capcodes: ${m.capcodes.map((c) => String(c).padStart(7, '0')).join(', ')}`;
       li.append(head, text, caps);
+      if (m.raw) li.append(rawBox(m.raw, 'Ruwe data (FLEX-woorden: adres, vector, tekst)'));
       ul.append(li);
     }
     updateP2000State(list.length);
@@ -151,7 +172,7 @@ export function bindAlertsTab(app) {
     if (dup) {
       dup.capcodes = [...new Set([...dup.capcodes, ...m.capcodes])];
     } else {
-      messages.unshift({ text: m.text, capcodes: m.capcodes, time: m.time, service: m.service, prio: m.prio });
+      messages.unshift({ text: m.text, capcodes: m.capcodes, time: m.time, service: m.service, prio: m.prio, raw: m.raw?.join('\n') });
       if (messages.length > MAX_MESSAGES) messages.length = MAX_MESSAGES;
       newest = m.time;
       if (navigator.vibrate && /^(A1|P1)$/.test(m.prio) && document.visibilityState === 'visible' && s.p2000Services.includes(m.service)) navigator.vibrate(80);
@@ -210,6 +231,7 @@ export function bindAlertsTab(app) {
       const kindTxt = { alpha: 'tekst', numeric: 'cijfers', tone: 'toon' }[m.type];
       caps.textContent = `${mhz(m.freq)} MHz · ${m.baud} baud · ${kindTxt}${m.errors ? ` · ${m.errors} onleesbare stukjes` : ''}`;
       li.append(head, text, caps);
+      if (m.raw) li.append(rawBox(m.raw, 'Ruwe data (codewoorden, adres eerst)'));
       ul.append(li);
     }
     let t = '';
@@ -227,7 +249,7 @@ export function bindAlertsTab(app) {
   app.pocsag.onMessage = (m) => {
     // Repeats of the same page within two minutes: keep one.
     if (pages.some((x) => x.capcode === m.capcode && x.text === m.text && m.time - x.time < 120_000)) return;
-    pages.unshift({ capcode: m.capcode, type: m.type, text: m.text, freq: m.freq, baud: m.baud, errors: m.errors, time: m.time });
+    pages.unshift({ capcode: m.capcode, type: m.type, text: m.text, freq: m.freq, baud: m.baud, errors: m.errors, time: m.time, raw: m.raw });
     if (pages.length > MAX_MESSAGES) pages.length = MAX_MESSAGES;
     try {
       localStorage.setItem(POCSAG_KEY, JSON.stringify(pages.slice(0, 100)));
@@ -513,6 +535,7 @@ export function bindAlertsTab(app) {
       text.className = 'msg-text';
       text.textContent = e.text;
       li.append(head, text);
+      if (e.raw) li.append(rawBox(spaced(e.raw)));
       ul.append(li);
     }
     // Car keys and other remotes with a rolling code.
@@ -535,6 +558,7 @@ export function bindAlertsTab(app) {
       const meta = document.createElement('small');
       meta.textContent = [keyType(d), d.id && `nr. ${d.id}`, `laatst ${dayLabel(d.seen)}${hhmmss(d.seen)}`, `${d.count}× ingedrukt`, d.battery === false && 'batterij bijna leeg'].filter(Boolean).join(' · ');
       li.append(name, val, meta);
+      if (d.rawLog?.length) li.append(rawBox(d.rawLog, 'Ruwe data (wisselcode verborgen)'));
       kl.append(li);
     }
     for (const u of rollers) {
@@ -672,7 +696,7 @@ export function bindAlertsTab(app) {
               ? `Rookmelder ${d.id}, eenheid ${d.button} (alarm of test)`
               : `Code ${d.code} (deurbel, knop of sensor)`;
         const what = d.text || d.model === 'KlikAanKlikUit' || d.model === 'Rookmelder' ? d.model : 'Knop of deurbel';
-        band.events.unshift({ model: what, text, time: d.seen });
+        band.events.unshift({ model: what, text, time: d.seen, raw: d.raw });
         if (band.events.length > 100) band.events.length = 100;
       }
       saveIsm(band);
@@ -745,7 +769,10 @@ export function bindAlertsTab(app) {
   function showRaw(d) {
     const box = $('ismDlgRawBox');
     box.hidden = !d.raw;
-    if (d.raw) $('ismDlgRaw').textContent = d.raw.replace(/(..)(?=(..)+$)/g, '$1 ');
+    if (!d.raw) return;
+    const log = d.rawLog?.length ? d.rawLog : [[d.seen, d.raw]];
+    $('ismDlgRawSum').textContent = log.length > 1 ? `Ruwe data (hex), laatste ${log.length} berichten` : 'Ruwe data (hex)';
+    $('ismDlgRaw').textContent = log.map(([t, x]) => `${dayLabel(t)}${hhmmss(t)}  ${spaced(x)}`).join('\n');
   }
 
   function renderSensor() {

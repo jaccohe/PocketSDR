@@ -608,7 +608,9 @@ function keeloq(packet) {
     const serial = bitsLsb(r, 32, 28);
     const btn = (r[60] << 3) | (r[61] << 2) | (r[62] << 1) | r[63];
     const button = (btn & 8) | ((btn & 1) << 2) | (btn & 2) | ((btn & 4) >> 2);
-    return [{ kind: 'key', model: 'KeeLoq', id: serial.toString(16).toUpperCase().padStart(7, '0'), button, battery: !r[64] }];
+    // Raw data: the encrypted first 32 bits stay hidden.
+    const fixed = [...bytesOf(r, 32, 34)].map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join('');
+    return [{ kind: 'key', model: 'KeeLoq', id: serial.toString(16).toUpperCase().padStart(7, '0'), button, battery: !r[64], raw: `········${fixed}` }];
   }
   return [];
 }

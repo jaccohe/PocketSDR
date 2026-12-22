@@ -433,7 +433,7 @@ footer { padding: 1rem; }
 .ism-stats { margin: .25rem 0; font-size: .9rem; }
 .raw-box { margin: .25rem 0; font-size: .85rem; }
 .raw-box summary { color: var(--muted); cursor: pointer; }
-.raw-box code { display: block; margin-top: .35rem; font-family: ui-monospace, monospace; font-size: .8rem; word-break: break-all; user-select: all; color: var(--fg); }
+.raw-box code { display: block; margin-top: .35rem; font-family: ui-monospace, monospace; font-size: .8rem; word-break: break-all; white-space: pre-wrap; user-select: all; color: var(--fg); max-height: 14rem; overflow-y: auto; }
 #ismRange { display: flex; gap: .4rem; }
 #ismRange button { flex: 1; padding: .4rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
 #ismRange button.on { border-color: var(--accent); color: var(--accent); }
