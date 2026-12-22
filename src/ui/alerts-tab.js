@@ -29,6 +29,26 @@ function hhmmss(t) {
   return new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+/** A folded "Ruwe data" block; `lines` is one text or [time, text] pairs. */
+function rawBox(lines, label = 'Ruwe data') {
+  const box = document.createElement('details');
+  box.className = 'raw-box';
+  const sum = document.createElement('summary');
+  const many = Array.isArray(lines) && lines.length > 1;
+  sum.textContent = many ? `${label} (${lines.length} berichten)` : label;
+  const code = document.createElement('code');
+  code.textContent = Array.isArray(lines) ? lines.map(([t, x]) => `${hhmmss(t)}  ${spaced(x)}`).join('\n') : lines;
+  box.append(sum, code);
+  // Opening it is not a tap on the row it sits in.
+  box.addEventListener('click', (e) => e.stopPropagation());
+  return box;
+}
+
+/** Hex in pairs, easier to read: 1482EBF1E -> 14 82 EB F1 E. */
+function spaced(x) {
+  return /^[0-9A-F·]+$/i.test(x) ? x.replace(/(..)(?!$)/g, '$1 ') : x;
+}
+
 function dayLabel(t) {
   const d = new Date(t);
   const now = new Date();
@@ -126,6 +146,7 @@ export function bindAlertsTab(app) {
       caps.className = 'msg-caps';
       caps.textContent = `Capcodes: ${m.capcodes.map((c) => String(c).padStart(7, '0')).join(', ')}`;
       li.append(head, text, caps);
+      if (m.raw) li.append(rawBox(m.raw, 'Ruwe data (FLEX-woorden: adres, vector, tekst)'));
       ul.append(li);
     }
     updateP2000State(list.length);
@@ -151,7 +172,7 @@ export function bindAlertsTab(app) {
     if (dup) {
       dup.capcodes = [...new Set([...dup.capcodes, ...m.capcodes])];
     } else {
-      messages.unshift({ text: m.text, capcodes: m.capcodes, time: m.time, service: m.service, prio: m.prio });
+      messages.unshift({ text: m.text, capcodes: m.capcodes, time: m.time, service: m.service, prio: m.prio, raw: m.raw?.join('\n') });
       if (messages.length > MAX_MESSAGES) messages.length = MAX_MESSAGES;
       newest = m.time;
       if (navigator.vibrate && /^(A1|P1)$/.test(m.prio) && document.visibilityState === 'visible' && s.p2000Services.includes(m.service)) navigator.vibrate(80);
@@ -210,6 +231,7 @@ export function bindAlertsTab(app) {
       const kindTxt = { alpha: 'tekst', numeric: 'cijfers', tone: 'toon' }[m.type];
       caps.textContent = `${mhz(m.freq)} MHz · ${m.baud} baud · ${kindTxt}${m.errors ? ` · ${m.errors} onleesbare stukjes` : ''}`;
       li.append(head, text, caps);
+      if (m.raw) li.append(rawBox(m.raw, 'Ruwe data (codewoorden, adres eerst)'));
       ul.append(li);
     }
     let t = '';
@@ -227,7 +249,7 @@ export function bindAlertsTab(app) {
   app.pocsag.onMessage = (m) => {
     // Repeats of the same page within two minutes: keep one.
     if (pages.some((x) => x.capcode === m.capcode && x.text === m.text && m.time - x.time < 120_000)) return;
-    pages.unshift({ capcode: m.capcode, type: m.type, text: m.text, freq: m.freq, baud: m.baud, errors: m.errors, time: m.time });
+    pages.unshift({ capcode: m.capcode, type: m.type, text: m.text, freq: m.freq, baud: m.baud, errors: m.errors, time: m.time, raw: m.raw });
     if (pages.length > MAX_MESSAGES) pages.length = MAX_MESSAGES;
     try {
       localStorage.setItem(POCSAG_KEY, JSON.stringify(pages.slice(0, 100)));
@@ -342,6 +364,35 @@ export function bindAlertsTab(app) {
   const STALE = 30 * 60_000; // not heard for half an hour: shown dimmed, at the end
 
   const running0 = () => isBand() && app.job === KINDS[kind].job;
+
+  const keyLabel = (d) => (d.model === 'Ford' ? 'Ford-autosleutel' : `Afstandsbediening ${d.id}`);
+  const keyType = (d) => (d.model === 'KeeLoq' ? 'KeeLoq: autosleutel, alarm, garagedeur of hek' : d.model === 'Ford' ? 'Ford' : d.model);
+  function nameKey(d) {
+    const n = prompt('Naam voor deze sleutel of afstandsbediening (bijvoorbeeld Mijn auto of Garagedeur buren)?', s.ismNames[d.key] ?? '');
+    if (n === null) return;
+    if (n.trim()) s.ismNames[d.key] = n.trim();
+    else delete s.ismNames[d.key];
+    app.save();
+    renderIsm();
+  }
+  /**
+   * A rolling (hopping) code: messages of the same length that differ in a
+   * quarter or more of their bits every time. A thermometer changes only a
+   * few bits between messages.
+   */
+  function rollingCode(u) {
+    const ms = (u.messages ?? []).filter((m) => m.bits.length >= 32);
+    const len = ms[0]?.bits.length;
+    const same = ms.filter((m) => m.bits.length === len);
+    if (same.length < 2) return false;
+    let sum = 0;
+    for (let i = 1; i < same.length; i++) {
+      let diff = 0;
+      for (let k = 0; k < len; k++) if (same[i].bits[k] !== same[i - 1].bits[k]) diff++;
+      sum += diff / len;
+    }
+    return sum / (same.length - 1) >= 0.15;
+  }
 
   function section(id, n, label) {
     $(`ismSec${id}`).hidden = !n;
@@ -484,10 +535,49 @@ export function bindAlertsTab(app) {
       text.className = 'msg-text';
       text.textContent = e.text;
       li.append(head, text);
+      if (e.raw) li.append(rawBox(spaced(e.raw)));
       ul.append(li);
     }
+    // Car keys and other remotes with a rolling code.
+    const allUnknown = [...cur.rx.unknown.values()].filter((u) => u.count >= 2).sort((a, b) => b.seen - a.seen);
+    const rollers = allUnknown.filter(rollingCode).slice(0, 20);
+    const keys = devs.filter((d) => d.kind === 'key').sort((a, b) => b.seen - a.seen).slice(0, 40);
+    const kl = $('keyList');
+    kl.replaceChildren();
+    for (const d of keys) {
+      const li = document.createElement('li');
+      if (now - d.seen < 3000) li.classList.add('fresh');
+      if (stale(d)) li.classList.add('stale');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => nameKey(d));
+      const name = document.createElement('span');
+      name.textContent = `🔑 ${s.ismNames[d.key] || keyLabel(d)}`;
+      const val = document.createElement('span');
+      val.className = 'bar';
+      val.textContent = d.button !== undefined ? `knop ${d.button}` : '';
+      const meta = document.createElement('small');
+      meta.textContent = [keyType(d), d.id && `nr. ${d.id}`, `laatst ${dayLabel(d.seen)}${hhmmss(d.seen)}`, `${d.count}× ingedrukt`, d.battery === false && 'batterij bijna leeg'].filter(Boolean).join(' · ');
+      li.append(name, val, meta);
+      if (d.rawLog?.length) li.append(rawBox(d.rawLog, 'Ruwe data (wisselcode verborgen)'));
+      kl.append(li);
+    }
+    for (const u of rollers) {
+      const li = document.createElement('li');
+      if (stale(u)) li.classList.add('stale');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => openAnalyzer(`Afstandsbediening met wisselcode (${unkTitle(u)})`, asPackets(u.packets, u.seen), u.messages ?? [], { pulses: u.pulses, gaps: u.gaps, ...(u.fsk ? { fsk: true } : {}) }, u.log ?? []));
+      const name = document.createElement('span');
+      name.textContent = '🔑 Onbekende sleutel of afstandsbediening';
+      const val = document.createElement('span');
+      val.className = 'locked';
+      val.textContent = 'wisselcode';
+      const meta = document.createElement('small');
+      meta.textContent = [`autosleutel, garagedeur of hek? ${unkTitle(u)}`, `laatst ${dayLabel(u.seen)}${hhmmss(u.seen)}`, `${u.count}×`].join(' · ');
+      li.append(name, val, meta);
+      kl.append(li);
+    }
     // Devices the app can't decode yet: heard at least twice, a second or more apart.
-    const unknown = [...cur.rx.unknown.values()].filter((u) => u.count >= 2).sort((a, b) => b.seen - a.seen).slice(0, 20);
+    const unknown = allUnknown.filter((u) => !rollers.includes(u)).slice(0, 20);
     const uk = $('ismUnknown');
     uk.replaceChildren();
     const us = (xs) => xs.map((x) => x.toLocaleString('nl-NL')).join(' / ');
@@ -559,6 +649,10 @@ export function bindAlertsTab(app) {
         what.textContent = `🏠 ${homeName(f.d)}`;
         val.textContent = homeValue(f.d).locked ? (f.d.encrypted ? '🔒' : '') : homeValue(f.d).text;
         li.addEventListener('click', () => openSensor(f.d.key));
+      } else if (f.d.kind === 'key') {
+        what.textContent = `🔑 ${s.ismNames[f.d.key] || keyLabel(f.d)}`;
+        val.textContent = f.d.button !== undefined ? `knop ${f.d.button}` : `${f.d.count}×`;
+        li.addEventListener('click', () => nameKey(f.d));
       } else {
         what.textContent = `🔘 ${f.d.model} ${f.d.code ?? ''}`;
         val.textContent = `${f.d.count}×`;
@@ -573,12 +667,13 @@ export function bindAlertsTab(app) {
       section('Meters', meters.length, '🔢'),
       section('Home', home.length, '🏠'),
       section('Events', events.length, '🔘'),
+      section('Keys', keys.length + rollers.length, '🔑'),
       section('Tyres', tyres.length, '🚗'),
       section('Unknown', unknown.length, '❓'),
     ].filter(Boolean);
     $('ismSummary').textContent = parts.join('   ');
     const running = running0();
-    const nothing = !sensors.length && !events.length && !tyres.length && !meters.length && !home.length && !unknown.length;
+    const nothing = !sensors.length && !keys.length && !rollers.length && !events.length && !tyres.length && !meters.length && !home.length && !unknown.length;
     let st = '';
     if (cur === BANDS.srd && running) {
       st = nothing
@@ -601,7 +696,7 @@ export function bindAlertsTab(app) {
               ? `Rookmelder ${d.id}, eenheid ${d.button} (alarm of test)`
               : `Code ${d.code} (deurbel, knop of sensor)`;
         const what = d.text || d.model === 'KlikAanKlikUit' || d.model === 'Rookmelder' ? d.model : 'Knop of deurbel';
-        band.events.unshift({ model: what, text, time: d.seen });
+        band.events.unshift({ model: what, text, time: d.seen, raw: d.raw });
         if (band.events.length > 100) band.events.length = 100;
       }
       saveIsm(band);
@@ -674,7 +769,10 @@ export function bindAlertsTab(app) {
   function showRaw(d) {
     const box = $('ismDlgRawBox');
     box.hidden = !d.raw;
-    if (d.raw) $('ismDlgRaw').textContent = d.raw.replace(/(..)(?=(..)+$)/g, '$1 ');
+    if (!d.raw) return;
+    const log = d.rawLog?.length ? d.rawLog : [[d.seen, d.raw]];
+    $('ismDlgRawSum').textContent = log.length > 1 ? `Ruwe data (hex), laatste ${log.length} berichten` : 'Ruwe data (hex)';
+    $('ismDlgRaw').textContent = log.map(([t, x]) => `${dayLabel(t)}${hhmmss(t)}  ${spaced(x)}`).join('\n');
   }
 
   function renderSensor() {

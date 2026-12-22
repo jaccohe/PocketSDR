@@ -583,8 +583,54 @@ export function smokeGs558(packet) {
 }
 
 /** All decoders of this file on one packet. */
+// ---------- Car keys and other rolling-code remotes ----------
+// Only recognised: model, the fixed serial number and the button. The
+// encrypted (rolling) part is not decoded, kept or shown.
+
+const bitsLsb = (row, from, n) => {
+  let v = 0;
+  for (let k = 0; k < n; k++) v += row[from + k] * 2 ** k;
+  return v;
+};
+
+/**
+ * Microchip HCS200/HCS300 KeeLoq: car keys (often aftermarket alarms),
+ * garage doors and gates. 12 short warm-up pulses, a 4.4 ms gap, then 66
+ * PWM bits LSB first: 32 encrypted, 28 serial, 4 buttons, battery, 1.
+ */
+function keeloq(packet) {
+  const rows = slicePwm(packet, { short: 400, long: 800, gap: 1500 });
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const pre = rows[i];
+    const r = rows[i + 1];
+    if (pre.length !== 12 || pre.includes(0) || r.length !== 66) continue;
+    if (r.slice(0, 56).every((b) => b)) continue;
+    const serial = bitsLsb(r, 32, 28);
+    const btn = (r[60] << 3) | (r[61] << 2) | (r[62] << 1) | r[63];
+    const button = (btn & 8) | ((btn & 1) << 2) | (btn & 2) | ((btn & 4) >> 2);
+    // Raw data: the encrypted first 32 bits stay hidden.
+    const fixed = [...bytesOf(r, 32, 34)].map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join('');
+    return [{ kind: 'key', model: 'KeeLoq', id: serial.toString(16).toUpperCase().padStart(7, '0'), button, battery: !r[64], raw: `········${fixed}` }];
+  }
+  return [];
+}
+
+/** Ford car key: 78 bits differential Manchester at 250/500 µs; the first 24 are the key's id. */
+function fordKey(packet) {
+  const rows = sliceDmc(packet, { short: 250, long: 500, reset: 4000, tol: 100 });
+  for (const r of rows) {
+    if (r.length < 78 || r.length > 80) continue;
+    const b = bytesOf(r, 0, 64);
+    const id = (b[0] << 16) | (b[1] << 8) | b[2];
+    if (!id || id === 0xffffff) continue;
+    // rtl_433 calls this the id, but it differs per press of one key: not an identity.
+    return [{ kind: 'key', model: 'Ford', id: '' }];
+  }
+  return [];
+}
+
 export function decodeMore(packet) {
-  for (const d of [oregon, lacrosseTx141, hideki, gtwt03, auriolHg02832, bresser3ch, gtwt02, s3318p, infactory, auriolAfw2a1, auriolAhfl]) {
+  for (const d of [oregon, lacrosseTx141, hideki, gtwt03, auriolHg02832, bresser3ch, gtwt02, s3318p, infactory, auriolAfw2a1, auriolAhfl, keeloq, fordKey]) {
     const found = d(packet);
     if (found.length) return found;
   }
