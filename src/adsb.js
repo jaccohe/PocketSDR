@@ -208,6 +208,13 @@ function decodeEs(bytes, out) {
   }
 }
 
+const HELICOPTER = (4 << 3) | 7; // emitter category A7
+
+/** Is it a helicopter? By the category it sends; Dutch air ambulances also by name. */
+export function isHelicopter(a) {
+  return a.category === HELICOPTER || /^LIFELN/.test(a.callsign);
+}
+
 // ---------- Receiver ----------
 
 /** Turns 1090 MHz samples into aircraft. Part of the radio's sample chain. */
@@ -292,7 +299,7 @@ export class AdsbReceiver {
     if (!a) {
       // Only extended squitters and all-call replies create an aircraft.
       if (msg.df !== 17 && msg.df !== 18 && msg.df !== 11) return;
-      a = { icao: msg.icao, hex: msg.icao.toString(16).padStart(6, '0').toUpperCase(), callsign: '', alt: null, speed: null, track: null, vrate: null, squawk: null, lat: null, lon: null, posTime: 0, seen: now, messages: 0, trail: [], even: null, odd: null };
+      a = { icao: msg.icao, hex: msg.icao.toString(16).padStart(6, '0').toUpperCase(), callsign: '', alt: null, speed: null, track: null, vrate: null, squawk: null, category: null, ground: false, lat: null, lon: null, posTime: 0, seen: now, messages: 0, trail: [], even: null, odd: null };
       this.aircraft.set(msg.icao, a);
     }
     a.seen = now;
@@ -303,7 +310,9 @@ export class AdsbReceiver {
     if (msg.track !== undefined) a.track = msg.track;
     if (msg.vrate !== undefined) a.vrate = msg.vrate;
     if (msg.squawk) a.squawk = msg.squawk;
+    if (msg.category !== undefined) a.category = msg.category;
     if (msg.ground) a.ground = true;
+    else if (msg.cpr) a.ground = false; // an airborne position: it has taken off
     if (msg.cpr) this.position(a, msg.cpr, now);
     this.changed = true;
   }
@@ -330,7 +339,7 @@ export class AdsbReceiver {
     this.stats.positions++;
     const last = a.trail[a.trail.length - 1];
     if (!last || now - last[2] > 5000) {
-      a.trail.push([pos.lat, pos.lon, now]);
+      a.trail.push([pos.lat, pos.lon, now, a.ground ? 0 : a.alt]);
       if (a.trail.length > 120) a.trail.shift();
     }
   }
@@ -393,7 +402,7 @@ export function encodeAircraft(p, odd) {
   const out = [];
   const id = esHeader(p.icao);
   setBits(id, 32, 5, 4);
-  setBits(id, 37, 3, 3);
+  setBits(id, 37, 3, p.category ?? 3);
   const cs = p.callsign.padEnd(8);
   for (let i = 0; i < 8; i++) setBits(id, 40 + i * 6, 6, Math.max(0, CHARS.indexOf(cs[i])));
   out.push(finish(id));
@@ -428,6 +437,9 @@ const DEMO_FLIGHTS = [
   { icao: 0x484f63, callsign: 'TRA6142', lat: 52.2, lon: 4.6, alt: 5000, speed: 220, track: 180, vrate: 1800 },
   { icao: 0x406b9d, callsign: 'EZY73KL', lat: 51.6, lon: 4.9, alt: 31000, speed: 440, track: 20, vrate: 0 },
   { icao: 0x484165, callsign: 'PHLAM', lat: 52.05, lon: 5.2, alt: 1500, speed: 95, track: 60, vrate: 0 },
+  { icao: 0x484900, callsign: 'LIFELN1', lat: 52.2, lon: 4.95, alt: 1200, speed: 130, track: 140, vrate: 0, category: 7 },
+  // Lands on 18R at Schiphol; every four minutes there is a next one.
+  { icao: 0x484a10, callsign: 'KLM18', lat: 52.5195, lon: 4.7265, alt: 3100, speed: 140, track: 183.2, vrate: -760, every: 240 },
 ];
 
 /**
@@ -449,13 +461,16 @@ export function adsbDemo(amplitude = 0.4) {
     while (nextAt < last) {
       const t = nextAt / rate;
       const f = DEMO_FLIGHTS[k % DEMO_FLIGHTS.length];
-      const age = t;
+      const age = f.every ? t % f.every : t;
+      const turn = f.every ? Math.floor(t / f.every) % 8 : 0;
       const d = (f.speed * 1.852 * age) / 3600 / 111; // degrees flown
       const p = {
         ...f,
+        icao: f.icao + turn,
+        callsign: f.every ? `${f.callsign}${turn + 1}A` : f.callsign,
         lat: f.lat + d * Math.cos((f.track * Math.PI) / 180),
         lon: f.lon + (d * Math.sin((f.track * Math.PI) / 180)) / Math.cos((f.lat * Math.PI) / 180),
-        alt: Math.max(500, f.alt + (f.vrate * age) / 60),
+        alt: Math.max(f.every ? 0 : 500, f.alt + (f.vrate * age) / 60),
       };
       const msgs = encodeAircraft(p, Math.floor(k / DEMO_FLIGHTS.length) % 2 === 1);
       queue.push([nextAt, msgs[(Math.floor(k / DEMO_FLIGHTS.length) % 3) === 0 ? 0 : 1]]);
