@@ -28,7 +28,8 @@
     "test:airscan": "node scripts/airscan-test.mjs",
     "test:strength": "node scripts/strength-test.mjs",
     "test:orbit": "node scripts/orbit-test.mjs",
-    "test:sstv": "node scripts/sstv-test.mjs"
+    "test:sstv": "node scripts/sstv-test.mjs",
+    "test:time": "node scripts/time-test.mjs"
   },
   "dependencies": {
     "@jtarrio/signals": "^0.10.2",

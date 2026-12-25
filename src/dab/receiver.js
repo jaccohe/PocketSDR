@@ -18,6 +18,7 @@ export class DabReceiver {
     this.dls = ''; // "now playing" text of the selected service
     this.slide = null; // object URL of its latest slideshow image
     this.onPad = null; // () => void
+    this.onClock = null; // ({ utc, exact, at }) => void: the ensemble's time, `at` on this device's clock
     this.gen = 0; // tune counter, shared with the worker
     this.pick = 0; // station counter, likewise
     this.skip = 0; // samples still to throw away after a tune
@@ -35,6 +36,8 @@ export class DabReceiver {
       } else if (m.type === 'status') {
         this.status = m.status;
         this.onStatus?.(m.status);
+      } else if (m.type === 'clock') {
+        this.onClock?.(m.clock);
       } else if (m.type === 'dls') {
         this.dls = m.text;
         this.onPad?.();

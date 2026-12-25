@@ -10,6 +10,7 @@
 // Costas loop (BPSK carrier) -> biphase matched filter -> symbol timing ->
 // differential decoding -> block sync with the RDS checkwords -> groups.
 
+import { centralOffset } from './dcf77.js';
 import '@jtarrio/signals/demod/demodulator.js';
 import { registerDemod } from '@jtarrio/signals/demod/modes.js';
 import { DemodWBFM, ConfigWBFM } from '@jtarrio/signals/demod/demod-wbfm.js';
@@ -148,6 +149,7 @@ export function mergeRt(first, rest) {
 export class RdsDecoder {
   constructor() {
     this.onUpdate = null; // (state) => void
+    this.onClock = null; // ({ utc, offset }) => void: comes in as that minute begins
     this.rate = 0;
     this.reset();
   }
@@ -472,6 +474,7 @@ export class RdsDecoder {
       if (mjd > 50000 && hour < 24 && minute < 60) {
         const utc = Date.UTC(1858, 10, 17) + mjd * 86400000 + hour * 3600000 + minute * 60000;
         this.set('clock', { utc, offset });
+        this.onClock?.({ utc, offset });
       }
     }
   }
@@ -731,11 +734,27 @@ export function rtPlusGroups(pi, artist, title, running = true) {
   ];
 }
 
+/** Group 4A: the time (a whole minute) and the offset of local time in the Netherlands. */
+export function clockGroup(pi, utc, pty = 10) {
+  const d = new Date(utc);
+  const mjd = Math.floor(utc / 86_400_000) + 40587;
+  const h = d.getUTCHours();
+  return [
+    pi,
+    (4 << 12) | (pty << 5) | (mjd >> 15),
+    ((mjd & 0x7fff) << 1) | (h >> 4),
+    ((h & 15) << 12) | (d.getUTCMinutes() << 6) | (centralOffset(utc) / 30),
+  ];
+}
+
 /**
  * A signal generator (for @jtarrio/signals) with the RDS subcarrier of the
- * given groups, to add to the composite FM signal.
+ * given groups, to add to the composite FM signal. With `clock` (ms UTC at a
+ * moment of the signal, in seconds) the group that ends as a minute begins is
+ * replaced by the time.
  */
-export function rdsSignal(groups, amplitude = 0.05) {
+export function rdsSignal(groups, amplitude = 0.05, clock = null) {
+  if (clock) return rdsClockSignal(groups, amplitude, clock);
   const bits = groupBits(groups);
   const diff = new Uint8Array(bits.length);
   let e = 0;
@@ -749,6 +768,34 @@ export function rdsSignal(groups, amplitude = 0.05) {
       // Biphase: a full sine period per bit, sign by the bit.
       const shape = Math.sin(2 * Math.PI * (pos - n));
       I[i] = amplitude * sym * shape * Math.cos(2 * Math.PI * 57000 * t);
+      Q[i] = 0;
+    }
+  };
+}
+
+function rdsClockSignal(groups, amplitude, clock) {
+  let current = -1; // number of the group being sent
+  let diff = new Uint8Array(104);
+  let e = 0;
+  const load = (g) => {
+    if (g !== current + 1) e = 0; // a jump in time (the demo retuned)
+    current = g;
+    const end = clock(((g + 1) * 104) / SYMBOL_RATE);
+    const minute = Math.floor(end / 60_000) * 60_000;
+    const group = end - minute < (104 / SYMBOL_RATE) * 1000 ? clockGroup(groups[0][0], minute) : groups[g % groups.length];
+    const bits = groupBits([group]);
+    diff = new Uint8Array(104);
+    for (let i = 0; i < 104; i++) diff[i] = e ^= bits[i];
+  };
+  return (first, rate, center, I, Q) => {
+    for (let i = 0; i < I.length; i++) {
+      const t = (first + i) / rate;
+      const pos = t * SYMBOL_RATE;
+      const n = Math.floor(pos);
+      const g = Math.floor(n / 104);
+      if (g !== current) load(g);
+      const sym = diff[n - g * 104] ? 1 : -1;
+      I[i] = amplitude * sym * Math.sin(2 * Math.PI * (pos - n)) * Math.cos(2 * Math.PI * 57000 * t);
       Q[i] = 0;
     }
   };

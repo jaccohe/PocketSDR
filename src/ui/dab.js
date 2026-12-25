@@ -49,12 +49,15 @@ export function bindDab(app) {
     app.save();
     $('rxView').classList.toggle('dab-mode', mode === 'dab');
     $('dabView').hidden = mode !== 'dab';
+    $('rxView').classList.toggle('time-mode', mode === 'time');
+    $('timeView').hidden = mode !== 'time';
     for (const b of $('rxMode').querySelectorAll('button')) b.classList.toggle('active', b.dataset.mode === mode);
     renderNow();
   }
   for (const b of $('rxMode').querySelectorAll('button')) {
     b.addEventListener('click', async () => {
       if (b.dataset.mode === s.rxMode) return;
+      if (s.rxMode === 'time') await app.leaveTime();
       // Leaving DAB+: give the dongle back to the FM receiver.
       if (b.dataset.mode === 'fm' && app.job === 'dab') await app.stopJob(true);
       setMode(b.dataset.mode);
@@ -189,6 +192,10 @@ export function bindDab(app) {
   }
 
   $('dabScan').addEventListener('click', scan);
+
+  // For looking up the time (ui/time.js).
+  app.dabTune = tuneTo;
+  app.dabKnown = () => ensembles.map((e) => e.hz);
 
   // From the band sweep: DAB+ on one channel. Plays the first station of the
   // ensemble; if the channel hasn't been scanned yet, listens for it first.

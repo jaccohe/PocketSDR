@@ -29,6 +29,7 @@ function makeDecoder() {
     onGap: (seconds) => post({ type: 'gap', seconds }),
     onStatus: (status) => post({ type: 'status', status: { ...status, load } }),
     onDls: (text) => post({ type: 'dls', text }),
+    onClock: (clock) => post({ type: 'clock', clock: { ...clock, at: Date.now() } }),
     onSlide: (slide) => post({ type: 'slide', slide }),
   });
 }

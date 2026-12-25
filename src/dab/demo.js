@@ -93,6 +93,7 @@ export function demoEnsemble(aacBytes, makeSlide, mp2) {
   return {
     eid: 0x8f01,
     label: 'PocketSDR Demo',
+    clock: () => Date.now(),
     services: [
       service(0x8f11, 'Demo Pop', 10, 1, 0, aus, 0, makeSlide),
       service(0x8f12, 'Demo Jazz', 24, 2, 84, aus, 150, makeSlide),

@@ -43,6 +43,9 @@ import { bindIss } from './ui/iss.js';
 import { bindSpace } from './ui/space.js';
 import { bindWeather } from './ui/weather.js';
 import { bindAcars } from './ui/acars-panel.js';
+import { bindTime } from './ui/time.js';
+import { Dcf77Receiver, dcf77Demo, demoClock, DCF77_CENTER, DCF77_RATE } from './dcf77.js';
+import { DirectSampling } from '@jtarrio/webrtlsdr/rtlsdr.js';
 import { DabReceiver } from './dab/receiver.js';
 import { dabWaterfallDemo } from './dab/demo.js';
 import { DAB_RATE } from './dab/tables.js';
@@ -82,6 +85,7 @@ const p2000 = new P2000Receiver();
 const ism = new IsmReceiver();
 const sstv = new SstvReceiver();
 const srd = new SrdReceiver();
+const dcf77 = new Dcf77Receiver();
 const dab = new DabReceiver();
 dab.player.setVolume(settings.volume / 100);
 const JOBS = {
@@ -97,6 +101,7 @@ const JOBS = {
   pocsag: { rx: pocsag, rate: POCSAG_RATE, center: pocsagCenter(POCSAG_FREQS), label: 'POCSAG-pagers', tab: 'alerts' },
   ism: { rx: ism, rate: ISM_RATE, center: ISM_CENTER, label: '433 MHz-apparaten', tab: 'alerts' },
   sstv: { rx: sstv, rate: SSTV_RATE, center: sstvCenter(SSTV_FREQS[0]), label: 'ISS-plaatjes', tab: 'space' },
+  dcf77: { rx: dcf77, rate: DCF77_RATE, center: DCF77_CENTER, label: 'Tijdsignaal DCF77 · 77,5 kHz', tab: 'rx' },
   srd: { rx: srd, rate: SRD_RATE, center: SRD_CENTER, label: '868 MHz-apparaten', tab: 'alerts' },
 };
 let job = null; // id of the running decoder, or null
@@ -135,7 +140,7 @@ function demoSignal() {
         ...stationGroups(0x8f01, 'DEMO FM', 'Nu: Anouk - Nobody\'s Wife', 10),
         ...rtPlusGroups(0x8f01, [4, 5], [12, 13]),
         ...stationGroups(0x8f01, 'DEMO FM', 'Verkeer: A7 Groningen-Drachten 3 km file', 10).map(([a, b, c, d]) => [a, b >> 12 === 2 ? b | 16 : b, c, d]),
-      ]),
+      ], 0.05, demoClock()),
     )),
     modulateFM(100_400_000, 75_000, 0.1, wbfmSignal(tone(300, 0.5))),
     ...fm.map((mhz, i) => modulateFM(mhz * 1e6, 75_000, 0.05 + (i % 4) * 0.05, wbfmSignal(tone(300 + i * 70, 0.5)))),
@@ -177,6 +182,7 @@ function demoSignal() {
     tpmsDemo(433_950_000), // tyre pressure sensors of cars passing by
     srdDemo(0.2), // 868 MHz: weather station, meters, a door contact
     dabWaterfallDemo(0.3), // a DAB+ ensemble on channel 12C (the audio itself is simulated in the DAB worker)
+    dcf77Demo(0.05), // the time signal (77.5 kHz)
     noise(0.02),
   );
 }
@@ -284,7 +290,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(app.strength.meter, scanner, marineScanner, airScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, sstv, dab, lrpt, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(app.strength.meter, scanner, marineScanner, airScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, sstv, dcf77, dab, lrpt, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -320,6 +326,7 @@ function onRadioEvent(e) {
     stopSweep();
     endScan();
     endJob();
+    radio.setDirectSamplingMethod(DirectSampling.Off); // DCF77 may have used it
     setStatus(demo ? 'Demo gestopt' : 'Gestopt');
   } else if (d.type === 'error') {
     endMarine();
@@ -482,6 +489,9 @@ async function startJob(id, center) {
   if (id === 'lrpt') lrpt.demo = demo;
   demodulator.setVolume(0);
   j.rx.start();
+  // Below what the tuner reaches: straight into the converter (a V4 has its own
+  // way down and ignores this). The V3 has its antenna on the Q input.
+  if (id === 'dcf77') await radio.setDirectSamplingMethod(DirectSampling.Q);
   await setRateAndFrequency(j.rate, j.center);
   // The simulated dongle can't fill transfers that large: it stops sending samples.
   if (j.buffersPerSecond && !demo) await radio.setOptions({ buffersPerSecond: j.buffersPerSecond });
@@ -497,6 +507,8 @@ async function stopJob(keepRadio = false) {
   if (!radio?.isPlaying()) return;
   if (keepRadio) {
     await rxTune(settings.frequency, SAMPLE_RATE);
+    // After tuning: on 77.5 kHz the tuner can't take over. 27 MC does need it off.
+    await radio.setDirectSamplingMethod(DirectSampling.Off);
     demodulator.setVolume(settings.volume / 100);
     setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   } else {
@@ -1069,6 +1081,7 @@ const app = {
   marine,
   setJobLabel,
   dab,
+  dcf77,
   startJob,
   stopJob,
   get job() {
@@ -2445,6 +2458,90 @@ async function findStations() {
   }
 }
 
+// ---------- The time from an FM station (RDS) ----------
+
+rds.onClock = ({ utc }) => {
+  const mhz = formatMHz(rds.tunedTo).replace(/0+$/, '').replace(/\.$/, '.0').replace('.', ',');
+  settings.clockStation = rds.tunedTo;
+  app.onFmClock?.({ utc, at: Date.now() }, [rdsName(), `FM ${mhz}`].filter(Boolean).join(' · '));
+};
+
+/**
+ * Finds a station that sends the time and waits for it: once a minute, as the
+ * minute begins. Returns what to tell the user.
+ */
+app.findFmClock = async (say, stopped) => {
+  const wasOn = !!radio?.isPlaying() && !job && !scanning && !sweeping;
+  const before = { hz: settings.frequency, mode: settings.mode };
+  // The station that had the time before goes first, then the strongest.
+  let list = [...found].sort((a, b) => b.snr - a.snr).map((f) => f.hz);
+  if (!list.length) {
+    say('Eerst de FM-zenders zoeken…');
+    const poll = setInterval(() => {
+      if (stopped()) findAbort = true;
+    }, 100);
+    try {
+      await findStations();
+    } finally {
+      clearInterval(poll);
+    }
+    list = [...found].sort((a, b) => b.snr - a.snr).map((f) => f.hz);
+  } else {
+    endAir();
+    endMarine();
+    if (sweeping) await stopSweepAndWait();
+    if (scanning) await stopScan();
+    if (job) await stopJob(true);
+    try {
+      await ensureRadioForSweep();
+    } catch (err) {
+      setStatus(describeError(err), true);
+    }
+  }
+  if (!radio?.isPlaying()) return 'Geen dongle gevonden. Zet eerst de Demo aan bij FM / AM.';
+  const first = list.indexOf(settings.clockStation);
+  if (first > 0) list.unshift(...list.splice(first, 1));
+  let result = list.length ? 'Geen zender gevonden die de tijd meestuurt.' : 'Geen FM-zenders gevonden. Zit de antenne erin?';
+  const ours = (hz) => radio?.isPlaying() && !job && !scanning && !sweeping && !finding && settings.frequency === hz;
+  let taken = false; // the user started something else meanwhile
+  let waited = 0;
+  applyMode('WBFM');
+  demodulator.setVolume(0);
+  for (const hz of list) {
+    if (stopped()) break;
+    await tune(hz);
+    rds.reset(); // also when it was tuned here already: an old clock doesn't count
+    const t0 = Date.now();
+    let ok = false;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (stopped() || !(ok = ours(hz)) || rds.state.clock) break;
+      const t = Date.now() - t0;
+      if (rds.state.groups === 0 && t > RDS_NONE_MS) break;
+      if (t > 65_000) break;
+      const name = rdsName() || `${formatMHz(hz).replace('.', ',')} MHz`;
+      say(`${name}: wachten op de hele minuut, nog ongeveer ${60 - new Date().getSeconds()} s…`);
+    }
+    if (rds.state.clock) {
+      result = `Tijd ontvangen van ${rdsName() || `${formatMHz(hz).replace('.', ',')} MHz`}.`;
+      break;
+    }
+    if (!stopped() && !ok) {
+      taken = true;
+      break;
+    }
+    if (rds.state.groups && ++waited >= 5) break;
+  }
+  if (stopped() || taken) result = 'Gestopt.';
+  if (!taken && radio?.isPlaying()) {
+    applyMode(before.mode);
+    await tune(before.hz);
+    if (!wasOn) await radio.stop();
+  }
+  if (!job && !scanning && !sweeping) demodulator.setVolume(settings.volume / 100);
+  return result;
+};
+
 function updateFoundUi(text, pct = 0) {
   $('foundBox').hidden = false;
   $('foundState').textContent = text;
@@ -2775,6 +2872,7 @@ bindScanUi();
 bindRecordings(app);
 bindMapTab(app);
 bindAlertsTab(app);
+bindTime(app);
 bindDab(app);
 bindAir(app);
 bindAirScan(app);
