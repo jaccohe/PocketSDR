@@ -331,6 +331,25 @@ footer { padding: 1rem; }
 #rxView.dab-mode .display, #rxView.dab-mode .presets, #rxView.dab-mode .fm-only,
 #rxView.dab-mode #play, #rxView.dab-mode #record { display: none; }
 #rxView.dab-mode .transport { margin-top: .5rem; }
+#rxView.time-mode > :not(#rxMode):not(#timeView) { display: none; }
+
+/* Radio tab: time signals */
+.time-now { margin: 0 1rem .75rem; padding: 1rem; text-align: center; border: 1px solid var(--line); border-radius: .8rem; background: var(--panel); }
+.time-clock { font-size: 3.2rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.time-date { color: var(--muted); }
+.time-diff { margin: .5rem 0 .2rem; font-weight: 600; color: #d29922; }
+.time-diff.ok { color: var(--ok); }
+.time-now .hint { margin: .2rem 0 0; }
+.time-src { margin: 0 1rem .75rem; padding: .7rem .9rem; border: 1px solid var(--line); border-radius: .8rem; }
+.time-src h2 { margin: 0; font-size: 1rem; }
+.time-src h2 small { color: var(--muted); font-weight: 400; }
+.time-src .air-head button { flex: 0 0 auto; padding: .5rem .9rem; }
+.time-src .hint { margin: .4rem 0 0; }
+.time-src .dab-signal { margin-top: .5rem; }
+.time-bits { display: flex; gap: 2px; margin-top: .5rem; height: 14px; align-items: flex-end; }
+.time-bits i { flex: 1; height: 3px; border-radius: 1px; background: var(--line); }
+.time-bits i.zero { height: 7px; background: var(--muted); }
+.time-bits i.one { height: 14px; background: var(--accent); }
 
 .dab { padding: 0 0 .5rem; }
 .dab-now { margin: 0 1rem .75rem; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--panel); }
@@ -338,7 +357,7 @@ footer { padding: 1rem; }
 .dab-meta { color: var(--muted); font-size: .9rem; margin: .2rem 0 .5rem; }
 .dab-diag { white-space: pre-line; font-family: ui-monospace, monospace; font-size: .7rem; line-height: 1.35; }
 .dab-signal { height: .35rem; border-radius: 999px; background: var(--line); overflow: hidden; }
-#dabSignal, #wxSignal { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
+#dabSignal, #wxSignal, #timeDcfBar { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
 #dabState { margin-top: .4rem; min-height: 1.2em; }
 #dabScanBox { margin: .75rem 1rem 0; }
 #dabScanProgress { height: 100%; width: 0; background: var(--accent); transition: width .2s; }

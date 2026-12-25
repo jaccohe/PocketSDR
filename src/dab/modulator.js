@@ -71,6 +71,19 @@ export function buildSuperframe(aus, bitrate, cfg = { dacRate: 1, sbr: 0, stereo
   return [0, 1, 2, 3, 4].map((i) => sf.slice(i * L, (i + 1) * L));
 }
 
+/** FIG 0/10: date and time in the long form (EN 300 401 clause 8.1.3.1). */
+export function clockFig(utc) {
+  const d = new Date(utc);
+  const mjd = Math.floor(utc / 86_400_000) + 40587;
+  const h = d.getUTCHours();
+  const ms = d.getUTCMilliseconds();
+  return [
+    7, 0x0a,
+    mjd >> 10, (mjd >> 2) & 0xff, ((mjd & 3) << 6) | 0x08 | (h >> 2), ((h & 3) << 6) | d.getUTCMinutes(),
+    (d.getUTCSeconds() << 2) | (ms >> 8), ms & 0xff,
+  ];
+}
+
 export class DabModulator {
   /**
    * @param {object} ens { eid, label, services: [{ sid, label, pty, subch, start, size, level, nextFrame() }] }
@@ -137,6 +150,7 @@ export class DabModulator {
       for (const s of e.services) pty.push(s.sid >> 8, s.sid & 0xff, 0x00, s.pty);
       list.push(fig(0, pty));
     } else {
+      if (turn === 3 && e.clock) list.push(clockFig(e.clock()));
       const k = this.figTurn >> 2;
       for (const s of [e.services[k % e.services.length], e.services[(k + 1) % e.services.length]]) {
         list.push(fig(1, [0x01, s.sid >> 8, s.sid & 0xff, ...label16(s.label), 0xff, 0x00]));

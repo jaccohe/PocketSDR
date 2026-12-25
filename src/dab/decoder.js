@@ -11,7 +11,7 @@ import { BITS_PER_SYMBOL, CIF_BITS, CU_BITS, CIF_SYMBOLS, FIC_SYMBOLS } from './
 const MSC_FIRST = FIC_SYMBOLS + 1; // data symbol index of the first MSC symbol
 
 export class DabDecoder {
-  constructor({ onEnsemble = () => {}, onAu = () => {}, onPcm = () => {}, onGap = () => {}, onStatus = () => {}, onDls = () => {}, onSlide = () => {} } = {}) {
+  constructor({ onEnsemble = () => {}, onAu = () => {}, onPcm = () => {}, onGap = () => {}, onStatus = () => {}, onDls = () => {}, onSlide = () => {}, onClock = () => {} } = {}) {
     this.onEnsemble = onEnsemble;
     this.onAu = onAu;
     this.onStatus = onStatus;
@@ -32,6 +32,7 @@ export class DabDecoder {
     }, (seconds) => onGap(seconds));
     this.mp2 = new Mp2Stream((pcm) => onPcm(pcm), (seconds) => onGap(seconds), (pad) => this.pad.pad(pad, false));
     this.audio = this.superframe; // the one of these two that is in use
+    this.fic.onClock = onClock;
     this.lastStatus = 0;
     this.nextCif = null; // CIF counter expected in the next frame
     this.missedCifs = 0;
@@ -43,6 +44,7 @@ export class DabDecoder {
     this.ofdm.reset();
     this.ensemble.clear();
     this.fic.ok = this.fic.bad = 0;
+    this.fic.lastMinute = null;
     this.wantSid = null;
     this.select(null);
     this.onEnsemble(this.snapshot());

@@ -53,6 +53,16 @@ WebUSB vereist HTTPS, dus testen op de telefoon gaat het makkelijkst via de GitH
 
 Bij elke push naar `main` bouwt de workflow in `.github/workflows/pages.yml` de app en zet hem op GitHub Pages (zodra Pages aanstaat: Settings → Pages → Source: GitHub Actions).
 
+### Tijdsignaal
+
+Op het tabblad **Radio** → 🕐 Tijd zoekt de app de juiste tijd op en laat zien hoeveel je telefoon afwijkt:
+
+- **DCF77** (77,5 kHz): de Duitse tijdzender waar radioklokken op lopen. De app zoekt de draaggolf, volgt de secondepulsen en leest elke minuut de tijd; alles wat niet klopt (pariteit, weekdag bij datum) wordt weggegooid en de volgende minuut bevestigt de vorige. De tuner kan niet zo laag: een RTL-SDR Blog V4 gebruikt zijn eigen omzetter, andere dongles direct sampling (Q-ingang, zoals op de V3). Dit ligt onder het bereik waar de dongles voor gemaakt zijn; reken op een ferriet- of loopantenne.
+- **FM-radio**: de RDS-kloktijd (groep 4A), elke hele minuut.
+- **DAB+**: de datum en tijd uit de FIC (FIG 0/10).
+
+Test: `npm run test:time` (nagebootste DCF77-zender met ruis, afstemfout en gemiste samples; `CN0=30,26` probeert andere signaalsterktes). Nog niet getest met een echte ontvangst van DCF77.
+
 ### Data: RDS, vliegtuigen, schepen, P2000 en 433 MHz
 
 De app heeft onderin zes tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart**, **Ruimte** en **Meldingen**. Een RTL-SDR luistert maar naar één frequentie tegelijk, dus er draait steeds één ding. Bovenin staat wat de dongle nu doet; tik erop om naar dat tabblad te gaan. Starten op een ander tabblad schakelt over.
@@ -112,6 +122,7 @@ src/adsb.js           ADS-B / Mode S
 src/ais.js            AIS (GMSK, HDLC)
 src/aprs.js           APRS (AFSK 1200, AX.25, posities en Mic-E)
 src/pocsag.js         POCSAG-pagers
+src/dcf77.js          tijdsignaal DCF77 (77,5 kHz)
 src/acars.js          ACARS (berichten, demo)
 src/acars-demod.js    ACARS-demodulator (AM, MSK 2400) met foutherstel
 src/sonde.js          radiosondes (RS41: GFSK, Reed-Solomon, GPS)

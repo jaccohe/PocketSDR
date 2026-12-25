@@ -73,6 +73,8 @@ export class FicDecoder {
     this.bytes = new Uint8Array(96);
     this.ok = 0;
     this.bad = 0;
+    this.onClock = null; // ({ utc, exact }) => void: the ensemble's clock
+    this.lastMinute = null;
   }
 
   /** Decodes the 9216 soft bits of FIC symbols 1..3 (one frame, 4 FIB groups). */
@@ -185,6 +187,22 @@ export class FicDecoder {
           }
         }
       }
+    } else if (ext === 10 && f.length >= 4) {
+      // Date and time in UTC. The long form has milliseconds; the short one
+      // only the minute, so that is exact just when the minute changes.
+      const mjd = ((f[0] & 0x7f) << 10) | (f[1] << 2) | (f[2] >> 6);
+      const long = (f[2] >> 3) & 1;
+      const hour = ((f[2] & 7) << 2) | (f[3] >> 6);
+      const minute = f[3] & 63;
+      if (mjd < 50000 || hour > 23 || minute > 59 || (long && f.length < 6)) return;
+      let utc = Date.UTC(1858, 10, 17) + mjd * 86_400_000 + hour * 3_600_000 + minute * 60_000;
+      let exact = !!long;
+      if (long) utc += (f[4] >> 2) * 1000 + (((f[4] & 3) << 8) | f[5]);
+      else {
+        exact = this.lastMinute !== null && utc === this.lastMinute + 60_000;
+        this.lastMinute = utc;
+      }
+      this.onClock?.({ utc, exact });
     } else if (ext === 17 && !pd) {
       let i = 0;
       while (i + 4 <= f.length) {
