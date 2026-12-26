@@ -123,6 +123,6 @@ export class DabReceiver {
       i8[k] = I[k] * 128 + 128;
       q8[k] = Q[k] * 128 + 128;
     }
-    this.worker.postMessage({ type: 'samples', I: i8, Q: q8, gen: this.gen }, [i8.buffer, q8.buffer]);
+    this.worker.postMessage({ type: 'samples', I: i8, Q: q8, gen: this.gen, at: Date.now() }, [i8.buffer, q8.buffer]);
   }
 }

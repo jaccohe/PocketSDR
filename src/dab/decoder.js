@@ -6,7 +6,7 @@ import { SubchannelDecoder } from './msc.js';
 import { SuperframeDecoder } from './superframe.js';
 import { Mp2Stream } from './mp2.js';
 import { PadDecoder } from './pad.js';
-import { BITS_PER_SYMBOL, CIF_BITS, CU_BITS, CIF_SYMBOLS, FIC_SYMBOLS } from './tables.js';
+import { BITS_PER_SYMBOL, CIF_BITS, CU_BITS, CIF_SYMBOLS, DAB_RATE, FIC_SYMBOLS } from './tables.js';
 
 const MSC_FIRST = FIC_SYMBOLS + 1; // data symbol index of the first MSC symbol
 
@@ -32,7 +32,9 @@ export class DabDecoder {
     }, (seconds) => onGap(seconds));
     this.mp2 = new Mp2Stream((pcm) => onPcm(pcm), (seconds) => onGap(seconds), (pad) => this.pad.pad(pad, false));
     this.audio = this.superframe; // the one of these two that is in use
-    this.fic.onClock = onClock;
+    // The time belongs to the frame it came in, which may have waited in the
+    // buffer (a few hundred ms right after tuning): count back to its start.
+    this.fic.onClock = (c) => onClock({ ...c, at: this.blockAt - ((this.blockEnd - this.ofdm.u0) / DAB_RATE) * 1000 });
     this.lastStatus = 0;
     this.nextCif = null; // CIF counter expected in the next frame
     this.missedCifs = 0;
@@ -101,7 +103,10 @@ export class DabDecoder {
     this.ofdm.setNeeded(need);
   }
 
-  process(I, Q) {
+  /** `at`: this device's clock when the last of these samples came in; needed for onClock. */
+  process(I, Q, at = Date.now()) {
+    this.blockAt = at;
+    this.blockEnd = this.ofdm.base + this.ofdm.len + I.length; // as an absolute sample number
     this.ofdm.process(I, Q);
   }
 

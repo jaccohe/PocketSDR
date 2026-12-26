@@ -7,9 +7,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEEP = 30 * 60_000; // a better source stays on screen this long
 
 // rank: which one to believe when there are more; tol: how exact it is, in seconds.
+// DAB+: the multiplexer puts its own clock in the signal, and the transmitters
+// send that out later (they wait so they can all send at the same moment). How
+// much later isn't in the signal; 1.6 s was measured on a real ensemble.
 const SOURCES = {
   dcf: { name: 'DCF77', rank: 3, tol: 0.1 },
-  dab: { name: 'DAB+', rank: 2, tol: 0.3 },
+  dab: { name: 'DAB+', rank: 2, tol: 2, rough: true },
   fm: { name: 'FM-radio', rank: 1, tol: 0.3 },
 };
 
@@ -34,11 +37,11 @@ const HTML = `
   </section>
   <section class="time-src">
     <div class="air-head"><h2>📶 DAB+</h2><button id="timeDab" class="secondary">🔎 Zoek</button></div>
-    <p id="timeDabState" class="hint" aria-live="polite">Digitale radio stuurt de tijd mee, meestal binnen een paar seconden na het afstemmen.</p>
+    <p id="timeDabState" class="hint" aria-live="polite">Digitale radio stuurt de tijd mee, meestal binnen een paar seconden. Op een paar seconden nauwkeurig.</p>
   </section>
   <footer>
     <p class="hint">DCF77 zendt op de lange golf, lager dan waar de dongle voor gemaakt is (vanaf ongeveer 500 kHz). Het kan met een RTL-SDR Blog V3 of V4, maar met een gewone sprietantenne is het vaak te zwak. Een ferriet- of loopantenne voor de lange golf helpt, net als afstand tot laders, schermen en ledlampen. 's Avonds en 's nachts komt DCF77 meestal sterker binnen.</p>
-    <p class="hint">FM-zenders en DAB+ zijn niet allemaal precies gelijkgezet, en de weg door dongle en telefoon kost ook iets. Reken op een paar tienden van een seconde. DCF77 is het nauwkeurigst.</p>
+    <p class="hint">DAB+ loopt vaak een of meer seconden achter: de tijd gaat in het signaal voordat de zendmasten het uitzenden, en hoe lang dat duurt staat er niet bij. FM-zenders zijn niet allemaal precies gelijkgezet. DCF77 is het nauwkeurigst.</p>
   </footer>`;
 
 /** "0,3 s" / "12 s" / "3 min 5 s" / "2 uur 10 min" */
@@ -74,7 +77,11 @@ export function bindTime(app) {
 
   /** What a source says about this device's clock. */
   function verdict(source, diff) {
-    return Math.abs(diff) / 1000 <= SOURCES[source].tol ? 'Je telefoon loopt gelijk' : `Je telefoon loopt ${span(diff)} ${diff > 0 ? 'achter' : 'voor'}`;
+    const { tol, rough } = SOURCES[source];
+    const about = rough ? 'ongeveer ' : '';
+    if (Math.abs(diff) / 1000 <= tol) return `Je telefoon loopt ${about}gelijk`;
+    const time = rough && Math.abs(diff) < 60_000 ? `${Math.round(Math.abs(diff) / 1000)} s` : span(diff);
+    return `Je telefoon loopt ${about}${time} ${diff > 0 ? 'achter' : 'voor'}`;
   }
 
   function render() {
@@ -87,10 +94,11 @@ export function bindTime(app) {
     const { name, tol } = SOURCES[best.source];
     $('timeDiff').hidden = false;
     $('timeDiff').classList.toggle('ok', off <= tol);
-    $('timeDiff').textContent = `${off <= tol ? '✓ ' : ''}${verdict(best.source, best.diff)}`;
+    $('timeDiff').textContent = `${off <= tol && !SOURCES[best.source].rough ? '✓ ' : ''}${verdict(best.source, best.diff)}`;
     const ago = Date.now() - best.at;
     const from = [`Van ${best.detail || name}`, ago < 5000 ? 'net binnen' : `${span(Math.round(ago / 1000) * 1000)} geleden`];
     if (!best.confirmed) from.push('wacht op bevestiging in de volgende minuut');
+    if (best.source === 'dab') from.push('kan een paar seconden achterlopen');
     if (best.source !== 'dcf' && off > 60) from.push('zo veel verschil komt meestal door de zender zelf');
     if (app.demo) from.push('demo');
     $('timeFrom').textContent = from.join(' · ');
@@ -204,6 +212,8 @@ export function bindTime(app) {
       }
       const ok = await wait(ch.name);
       if (ok) {
+        // The name often comes in just after the time.
+        for (let i = 0; i < 20 && !app.dab.snapshot.label && !stopped() && app.job === 'dab'; i++) await sleep(100);
         result = found();
         break;
       }
