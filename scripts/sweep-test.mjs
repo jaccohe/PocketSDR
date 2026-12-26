@@ -98,6 +98,11 @@ v4.setView(438e6, 439e6);
 v4.putHop(v4.hopIndex(438.5e6), hop(v4, v4.hopIndex(438.5e6), [ham]));
 assert.equal(v4.rows.length, 3);
 assert.equal(at(v4.rows[0], pmr.hz), undefined);
+// What a pass covers: the hops on screen, or the whole range when following is off.
+assert.deepEqual(v4.passHops(), [4, 4]);
+v4.followView = false;
+assert.deepEqual(v4.passHops(), [0, v4.hops - 1]);
+v4.followView = true;
 // Old rows are dropped, and another range starts empty.
 for (let i = 0; i < 400; i++) {
   clock += 1000;

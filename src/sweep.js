@@ -25,7 +25,7 @@ const GAP_BINS = 5;
 export const NEW_MS = 3 * 60_000;
 const NEW_BUCKET = 10e3;
 
-// Waterfall: every pass over the visible range is one row. Passes faster than
+// Waterfall: every pass is one row. Passes faster than
 // this share a row (the strongest value wins), or it would race when zoomed in.
 const ROW_MS = 250;
 // Slow passes (wide ranges) get taller rows, up to this many CSS pixels.
@@ -203,6 +203,7 @@ export class SweepView {
     this.marker = null;
     this.hop = null;
     this.peakHold = false;
+    this.followView = true; // measure only what is on screen; false = always the whole range
     this.signals = []; // from detect(): strongest first
     this.selected = null; // the signal around the marker
     this.baseline = null; // signals of the last sweep in an earlier session, see snapshot()
@@ -267,6 +268,12 @@ export class SweepView {
     return Math.max(0, Math.min(this.hops - 1, Math.floor((hz - this.start) / HOP_HZ)));
   }
 
+  /** First and last hop of a pass: those on screen, or all of them. */
+  passHops() {
+    if (!this.followView) return [0, this.hops - 1];
+    return [this.hopIndex(this.viewStart), this.hopIndex(this.viewStop - 1)];
+  }
+
   putHop(n, db) {
     const base = n * USED_BINS;
     const EDGE_BINS = (SWEEP_FFT - USED_BINS) / 2;
@@ -298,8 +305,8 @@ export class SweepView {
         this.estimateFloor();
         row.floor = this.floor;
       }
-      const visible = (this.viewStop - this.viewStart) / HOP_HZ;
-      const h = Math.max(1, Math.min(ROW_MAX_PX, Math.round(visible / 25)));
+      const [first, last] = this.passHops();
+      const h = Math.max(1, Math.min(ROW_MAX_PX, Math.round((last - first + 1) / 25)));
       row = { t: now, h, floor: this.floor, last: n, hops: new Map() };
       this.rows.unshift(row);
       let total = 0;
@@ -928,13 +935,45 @@ export class SweepView {
     const span = this.viewStop - this.viewStart;
     const step = ticks.length > 1 ? ticks[1] - ticks[0] : span;
     const decimals = step >= 1e6 ? 0 : step >= 100e3 ? 1 : step >= 10e3 ? 2 : 3;
-    this.labels.innerHTML = ticks
-      .map((t) => {
-        const pct = ((t - this.viewStart) / span) * 100;
-        if (pct < 4 || pct > 96) return '';
-        return `<span style="left:${pct}%">${(t / 1e6).toFixed(decimals)}</span>`;
-      })
-      .join('');
+    this.tickLabels = ticks
+      .map((t) => ({ pct: ((t - this.viewStart) / span) * 100, text: (t / 1e6).toFixed(decimals) }))
+      .filter(({ pct }) => pct >= 4 && pct <= 96);
+    this.labels.innerHTML = this.tickLabels.map(({ pct, text }) => `<span style="left:${pct}%">${text}</span>`).join('');
+  }
+
+  /** What is on screen as one picture: a heading, the spectrum, its scale and the waterfall. */
+  picture(title, lines) {
+    // Without the blue block that shows where the sweep is now.
+    const hop = this.hop;
+    this.hop = null;
+    this.dirty = true;
+    this.draw();
+    const px = (css) => Math.round(css * this.dpr);
+    const w = this.canvas.width;
+    const head = px(34 + 17 * lines.length);
+    const scale = px(20);
+    // Leave out the part of the waterfall that has no rows yet.
+    const fallH = Math.min(this.fall.height, this.rows.reduce((a, r) => a + this.rowPx(r), 0));
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = head + this.canvas.height + scale + fallH;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, w, out.height);
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e6edf3';
+    ctx.font = `bold ${px(16)}px system-ui, sans-serif`;
+    ctx.fillText(title, px(10), px(18), w - px(20));
+    ctx.fillStyle = '#9aa4b2';
+    ctx.font = `${px(12)}px system-ui, sans-serif`;
+    lines.forEach((line, i) => ctx.fillText(line, px(10), px(37 + 17 * i), w - px(20)));
+    ctx.drawImage(this.canvas, 0, head);
+    ctx.textAlign = 'center';
+    for (const { pct, text } of this.tickLabels) ctx.fillText(text, (pct / 100) * w, head + this.canvas.height + scale / 2);
+    if (fallH) ctx.drawImage(this.fall, 0, 0, w, fallH, 0, head + this.canvas.height + scale, w, fallH);
+    this.hop = hop;
+    this.dirty = true;
+    return out;
   }
 }
 
