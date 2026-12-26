@@ -3,7 +3,8 @@
 // The display range follows the noise floor so it works whatever the gain or FFT scaling.
 const RANGE_DB = 60;
 
-function palette() {
+/** Waterfall colours: 256 RGB triplets from noise to strong. */
+export function palette() {
   // Dark blue -> cyan -> yellow -> red.
   const stops = [
     [0, [8, 10, 30]],

@@ -4,6 +4,7 @@
 import { FFT } from '@jtarrio/signals/dsp/fft.js';
 import { makeBlackmanWindow } from '@jtarrio/signals/dsp/coefficients.js';
 import { LANDMARKS, modeFor } from './sweep-id.js';
+import { palette } from './scope.js';
 
 // 2.4 MS/s is the highest rate an RTL-SDR runs at without dropping samples.
 export const SWEEP_RATE = 2_400_000;
@@ -23,6 +24,22 @@ const GAP_BINS = 5;
 // How long a new signal keeps its "nieuw" mark.
 export const NEW_MS = 3 * 60_000;
 const NEW_BUCKET = 10e3;
+
+// Waterfall: every pass over the visible range is one row. Passes faster than
+// this share a row (the strongest value wins), or it would race when zoomed in.
+const ROW_MS = 250;
+// Slow passes (wide ranges) get taller rows, up to this many CSS pixels.
+const ROW_MAX_PX = 6;
+// Rows are kept until they are this far (CSS pixels) down: a bit more than is visible.
+const FALL_KEEP_PX = 260;
+// Levels are stored as one byte per bin: 0.7 dB steps from -110 dB (0 = not measured).
+const Q_MIN = -110;
+const Q_STEP = 0.7;
+// Each hop is also stored as the maximum per 8 and per 64 bins, for drawing zoomed out.
+const FALL_FACTORS = [1, 8, 64];
+// Colour range: from this far below the noise floor, this many dB up (as the spectrum).
+const RANGE_BELOW = 8;
+const RANGE_DB = 55;
 
 export const BANDS = [
   { id: 'full', name: 'Volledig bereik', start: 24e6, stop: 1766e6 },
@@ -170,8 +187,12 @@ export class Sweeper {
 
 /** Stores the stitched spectrum and draws it with pan and zoom. */
 export class SweepView {
-  constructor(canvas, labels) {
+  constructor(canvas, labels, fallCanvas = null) {
     this.canvas = canvas;
+    this.fall = fallCanvas;
+    this.fallPic = fallCanvas ? document.createElement('canvas') : null; // the waterfall without its overlays
+    this.lut = palette();
+    this.clearRows();
     this.labels = labels;
     this.data = null;
     this.peak = null;
@@ -190,10 +211,10 @@ export class SweepView {
     this.dirty = true;
     this.onSelect = null;
     this.onViewChange = null;
-    this.pointers = new Map();
     this.resize();
     window.addEventListener('resize', () => this.resize());
-    this.bindGestures();
+    this.bindGestures(canvas, (e) => this.snapToPeak(this.hzAt(e.clientX)));
+    if (fallCanvas) this.bindGestures(fallCanvas, (e) => this.snapInFall(e));
   }
 
   resize() {
@@ -201,6 +222,14 @@ export class SweepView {
     this.canvas.width = Math.round(this.canvas.clientWidth * dpr) || 300;
     this.canvas.height = Math.round(this.canvas.clientHeight * dpr) || 200;
     this.ctx = this.canvas.getContext('2d');
+    if (this.fall) {
+      this.dpr = dpr;
+      for (const c of [this.fall, this.fallPic]) {
+        c.width = this.canvas.width;
+        c.height = Math.round(this.fall.clientHeight * dpr) || 200;
+      }
+      this.fallPainted = null;
+    }
     this.dirty = true;
   }
 
@@ -219,6 +248,7 @@ export class SweepView {
       this.selected = null;
       this.baseline = null;
       this.floor = null;
+      this.clearRows();
     }
     this.start = start;
     this.stop = start + hops * HOP_HZ;
@@ -249,8 +279,47 @@ export class SweepView {
     }
     this.hopFloor[n] = percentile(this.data.subarray(base, base + USED_BINS), 0.2);
     this.findNew(n);
+    this.addToRow(n);
     this.hop = this.hopCenter(n);
     this.dirty = true;
+  }
+
+  clearRows() {
+    this.rows = []; // newest first: { t, h, floor, last, hops: Map(hop -> levels per FALL_FACTORS) }
+    this.fallPainted = null; // the newest row at the last paint; null = paint everything
+  }
+
+  /** Adds the hop that was just measured to the waterfall. */
+  addToRow(n, now = Date.now()) {
+    let row = this.rows[0];
+    // Back at an earlier hop: the sweep started a new pass.
+    if (!row || (n <= row.last && now - row.t >= ROW_MS)) {
+      if (row) {
+        this.estimateFloor();
+        row.floor = this.floor;
+      }
+      const visible = (this.viewStop - this.viewStart) / HOP_HZ;
+      const h = Math.max(1, Math.min(ROW_MAX_PX, Math.round(visible / 25)));
+      row = { t: now, h, floor: this.floor, last: n, hops: new Map() };
+      this.rows.unshift(row);
+      let total = 0;
+      const keep = this.rows.findIndex((r) => (total += r.h) > FALL_KEEP_PX);
+      if (keep > 0) this.rows.length = keep;
+    }
+    row.last = n;
+    let levels = row.hops.get(n);
+    if (!levels) {
+      levels = FALL_FACTORS.map((f) => new Uint8Array(USED_BINS / f));
+      row.hops.set(n, levels);
+    }
+    const base = n * USED_BINS;
+    for (let k = 0; k < USED_BINS; k++) {
+      const q = Math.max(1, Math.min(255, Math.round((this.data[base + k] - Q_MIN) / Q_STEP)));
+      FALL_FACTORS.forEach((f, l) => {
+        const i = Math.floor(k / f);
+        if (q > levels[l][i]) levels[l][i] = q;
+      });
+    }
   }
 
   /** Noise floor around hop n: low over ~16 MHz, so a wide signal (DAB+) can't lift it. */
@@ -397,6 +466,7 @@ export class SweepView {
     mid = Math.max(this.start + span / 2, Math.min(this.stop - span / 2, mid));
     this.viewStart = mid - span / 2;
     this.viewStop = mid + span / 2;
+    this.fallPainted = null;
     this.dirty = true;
     this.onViewChange?.(this.viewStart, this.viewStop);
   }
@@ -417,26 +487,27 @@ export class SweepView {
     return this.viewStart + x * (this.viewStop - this.viewStart);
   }
 
-  bindGestures() {
-    const c = this.canvas;
+  /** Pan, pinch and wheel on canvas c; a tap selects the frequency that pick(event) returns. */
+  bindGestures(c, pick) {
+    const pointers = new Map();
     let moved = false;
     let last = null;
     let pinch = null;
     c.addEventListener('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId);
-      this.pointers.set(e.pointerId, e.clientX);
+      pointers.set(e.pointerId, e.clientX);
       moved = false;
       last = e.clientX;
-      if (this.pointers.size === 2) {
-        const [x1, x2] = [...this.pointers.values()];
+      if (pointers.size === 2) {
+        const [x1, x2] = [...pointers.values()];
         pinch = { d: Math.abs(x2 - x1), a: this.viewStart, b: this.viewStop, mid: this.hzAt((x1 + x2) / 2) };
       }
     });
     c.addEventListener('pointermove', (e) => {
-      if (!this.pointers.has(e.pointerId)) return;
-      this.pointers.set(e.pointerId, e.clientX);
-      if (this.pointers.size === 2 && pinch) {
-        const [x1, x2] = [...this.pointers.values()];
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, e.clientX);
+      if (pointers.size === 2 && pinch) {
+        const [x1, x2] = [...pointers.values()];
         const d = Math.max(10, Math.abs(x2 - x1));
         const f = d / Math.max(10, pinch.d);
         const span = (pinch.b - pinch.a) / f;
@@ -444,7 +515,7 @@ export class SweepView {
         moved = true;
         return;
       }
-      if (this.pointers.size === 1 && last !== null) {
+      if (pointers.size === 1 && last !== null) {
         const dx = e.clientX - last;
         if (Math.abs(dx) > 3 || moved) {
           moved = true;
@@ -456,14 +527,14 @@ export class SweepView {
       }
     });
     const up = (e) => {
-      if (!this.pointers.has(e.pointerId)) return;
-      this.pointers.delete(e.pointerId);
-      if (this.pointers.size < 2) pinch = null;
-      if (this.pointers.size === 0) {
-        if (!moved && e.type === 'pointerup') this.select(this.snapToPeak(this.hzAt(e.clientX)));
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (pointers.size === 0) {
+        if (!moved && e.type === 'pointerup') this.select(pick(e));
         last = null;
       } else {
-        last = [...this.pointers.values()][0];
+        last = [...pointers.values()][0];
       }
     };
     c.addEventListener('pointerup', up);
@@ -476,16 +547,25 @@ export class SweepView {
   }
 
   /** Moves a tap to the strongest bin within a few pixels, so you hit the signal. */
-  snapToPeak(hz) {
+  snapToPeak(hz, at = (i) => this.data[i]) {
     if (!this.data) return hz;
     const hzPerPx = (this.viewStop - this.viewStart) / this.canvas.clientWidth;
     const radius = Math.max(1, Math.round((hzPerPx * 8) / BIN_HZ));
     const i0 = Math.round((hz - this.start) / BIN_HZ);
     let best = i0;
     for (let i = i0 - radius; i <= i0 + radius; i++) {
-      if (i >= 0 && i < this.data.length && this.data[i] > (this.data[best] ?? -Infinity)) best = i;
+      if (i >= 0 && i < this.data.length && at(i) > (at(best) ?? -Infinity)) best = i;
     }
     return this.start + best * BIN_HZ;
+  }
+
+  /** A tap in the waterfall: snap to what was there at that moment, even if it's gone now. */
+  snapInFall(e) {
+    const hz = this.hzAt(e.clientX);
+    let y = e.clientY - this.fall.getBoundingClientRect().top;
+    const row = this.rows.find((r) => (y -= r.h) < 0);
+    if (!row) return this.snapToPeak(hz);
+    return this.snapToPeak(hz, (i) => row.hops.get(Math.floor(i / USED_BINS))?.[0][i % USED_BINS]);
   }
 
   select(hz) {
@@ -588,8 +668,8 @@ export class SweepView {
 
     if (this.data) {
       this.estimateFloor();
-      const MIN = (this.floor ?? -60) - 8;
-      const MAX = MIN + 55;
+      const MIN = (this.floor ?? -60) - RANGE_BELOW;
+      const MAX = MIN + RANGE_DB;
       const yOf = (v) => top + (1 - (v - MIN) / (MAX - MIN)) * (h - top);
       if (this.selected) {
         ctx.fillStyle = 'rgba(255,80,80,0.12)';
@@ -616,6 +696,121 @@ export class SweepView {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, h);
       ctx.stroke();
+    }
+    this.drawFall(xOf);
+  }
+
+  /** The waterfall: the newest pass on top, on the same frequency scale as the spectrum. */
+  drawFall(xOf) {
+    if (!this.fall) return;
+    const { width: w, height: h } = this.fall;
+    const pic = this.fallPic.getContext('2d');
+    if (this.rows[0]) this.rows[0].floor = this.floor;
+    // Rows that were painted before only move down; paint what is new. The row
+    // that was the newest then may have been completed since, so that one too.
+    let from = this.fallPainted ? this.rows.indexOf(this.fallPainted) : -1;
+    if (from < 0) {
+      pic.fillStyle = '#05070d';
+      pic.fillRect(0, 0, w, h);
+      from = this.rows.length - 1;
+    } else if (from > 0) {
+      const shift = this.rows.slice(0, from).reduce((a, r) => a + this.rowPx(r), 0);
+      if (shift < h) pic.drawImage(this.fallPic, 0, 0, w, h - shift, 0, shift, w, h - shift);
+    }
+    for (let i = 0, y = 0; i <= from && y < h; i++) {
+      this.paintRow(pic, this.rows[i], y);
+      y += this.rowPx(this.rows[i]);
+    }
+    this.fallPainted = this.rows[0] ?? null;
+
+    const ctx = this.fall.getContext('2d');
+    ctx.drawImage(this.fallPic, 0, 0);
+    this.drawTimes(ctx, h);
+    if (this.marker !== null) {
+      const x = Math.round(xOf(this.marker)) + 0.5;
+      ctx.strokeStyle = 'rgba(255,80,80,0.6)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+  }
+
+  /** Height of a waterfall row in canvas pixels. */
+  rowPx(row) {
+    return Math.max(1, Math.round(row.h * this.dpr));
+  }
+
+  paintRow(ctx, row, y) {
+    const w = this.fall.width;
+    const rh = this.rowPx(row);
+    const img = ctx.createImageData(w, rh);
+    const px = new Uint32Array(img.data.buffer);
+    const bytes = img.data;
+    const binsPerPx = (this.viewStop - this.viewStart) / BIN_HZ / w;
+    const first = (this.viewStart - this.start) / BIN_HZ;
+    // The coarsest stored level that is still finer than a pixel.
+    let l = FALL_FACTORS.length - 1;
+    while (l > 0 && FALL_FACTORS[l] > binsPerPx) l--;
+    const f = FALL_FACTORS[l];
+    const per = USED_BINS / f;
+    const min = (row.floor ?? -60) - RANGE_BELOW;
+    for (let x = 0; x < w; x++) {
+      const a = Math.max(0, Math.floor((first + x * binsPerPx) / f));
+      const b = Math.max(a + 1, Math.ceil((first + (x + 1) * binsPerPx) / f));
+      let q = 0;
+      for (let i = a; i < b; i++) {
+        const v = row.hops.get(Math.floor(i / per))?.[l][i % per];
+        if (v > q) q = v;
+      }
+      const o = x * 4;
+      if (q) {
+        const t = Math.max(0, Math.min(1, (Q_MIN + q * Q_STEP - min) / RANGE_DB));
+        const k = Math.round(t * 255) * 3;
+        bytes[o] = this.lut[k];
+        bytes[o + 1] = this.lut[k + 1];
+        bytes[o + 2] = this.lut[k + 2];
+      } else {
+        // Not measured in this pass.
+        bytes[o] = 5;
+        bytes[o + 1] = 7;
+        bytes[o + 2] = 13;
+      }
+      bytes[o + 3] = 255;
+    }
+    for (let r = 1; r < rh; r++) px.copyWithin(r * w, 0, w);
+    ctx.putImageData(img, 0, y);
+  }
+
+  /** Clock times along the left edge; they move down with the rows they belong to. */
+  drawTimes(ctx, h) {
+    let y = 0;
+    const seen = [];
+    for (const r of this.rows) {
+      if (y >= h) break;
+      seen.push({ t: r.t, y });
+      y += this.rowPx(r);
+    }
+    if (seen.length < 2) return;
+    const step = timeStep((seen[0].t - seen[seen.length - 1].t) / 4);
+    const fontPx = Math.round(10 * this.dpr);
+    ctx.font = `${fontPx}px system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    let lastY = -Infinity;
+    for (let i = 0; i < seen.length - 1; i++) {
+      const tick = Math.floor(seen[i].t / step) * step;
+      if (tick <= seen[i + 1].t) continue; // no round time between this row and the older one
+      const ty = seen[i + 1].y;
+      if (ty - lastY < 2 * fontPx || ty < fontPx || ty > h - fontPx) continue;
+      lastY = ty;
+      const text = new Date(tick).toLocaleTimeString('nl-NL', step < 60e3 ? {} : { hour: '2-digit', minute: '2-digit' });
+      const tw = ctx.measureText(text).width;
+      ctx.fillStyle = 'rgba(5,7,13,0.65)';
+      ctx.fillRect(0, ty - fontPx * 0.7, tw + 10 * this.dpr, fontPx * 1.4);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillRect(0, ty - this.dpr / 2, 4 * this.dpr, this.dpr);
+      ctx.fillText(text, 6 * this.dpr, ty);
     }
   }
 
@@ -750,6 +945,12 @@ function percentile(arr, p) {
   if (vals.length < 20) return NaN;
   vals.sort((a, b) => a - b);
   return vals[Math.floor(vals.length * p)];
+}
+
+/** The first round time step (ms) of at least `ms`. */
+function timeStep(ms) {
+  const steps = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].map((s) => s * 1000);
+  return steps.find((s) => s >= ms) ?? steps[steps.length - 1];
 }
 
 function niceTicks(a, b, target) {
