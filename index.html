@@ -229,6 +229,7 @@
     <section class="scope">
       <canvas id="sweepCanvas"></canvas>
       <div id="sweepLabels" class="scale"></div>
+      <canvas id="sweepFall" aria-label="Waterval van de sweep"></canvas>
       <div class="progress"><div id="sweepProgress"></div></div>
     </section>
     <section id="sweepInfo" class="sweep-info" hidden>
@@ -261,6 +262,7 @@
     </section>
     <footer>
       <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,8 MHz over het bereik en plakt de stukken aan elkaar. Hij meet alleen wat in beeld is: zoom in en hij ververst dat stuk veel vaker. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek: de app zegt wat het waarschijnlijk is en geeft een knop die erbij past, of kies <em>Luister hier</em>. Signalen die er bij de vorige sweep nog niet waren krijgen een groen <em>nieuw</em>-label.</p>
+      <p class="hint">De waterval onder het spectrum laat zien wat er eerder was: elke ronde is een regel, de nieuwste bovenaan, met links de tijd. Je kunt er net zo in zoomen, schuiven en tikken, ook op een signaal dat alweer weg is. Donkere stukken zijn in die ronde niet gemeten (ze waren toen niet in beeld).</p>
       <p class="hint">Zonder dongle (of op een iPhone) loopt de sweep over de demo-zenders.</p>
     </footer>
   </div>

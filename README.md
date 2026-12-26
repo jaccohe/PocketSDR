@@ -67,6 +67,7 @@ Test: `npm run test:time` (nagebootste DCF77-zender met ruis, afstemfout en gemi
 
 De app heeft onderin zes tabbladen: **Radio**, **Scanner**, **Sweep**, **Kaart**, **Ruimte** en **Meldingen**. Een RTL-SDR luistert maar naar één frequentie tegelijk, dus er draait steeds één ding. Bovenin staat wat de dongle nu doet; tik erop om naar dat tabblad te gaan. Starten op een ander tabblad schakelt over.
 
+- **Sweep**: het spectrum van een hele band met daaronder een waterval. Elke ronde is een regel (rondes korter dan 0,25 s delen er een), met de tijd erbij, zodat je ook korte uitzendingen terugziet. Zoomen en schuiven werkt ook in wat al gemeten is. Test: `npm run test:sweep`.
 - **RDS** (Radio): bij FM-radio de zendernaam, de radiotekst (vaak het nummer dat speelt), het genre en verkeersinfo.
 - **Opnemen** (Radio en Scanner): ⏺ neemt op wat je hoort. In de scanner kun je elk gesprek automatisch laten opnemen, met kanaal en tijd. Opnames staan in IndexedDB op het toestel en zijn als WAV te bewaren of te delen.
 - **Vliegtuigen** (Kaart, 1090 MHz ADS-B): positie, hoogte, snelheid, koers en vluchtnummer, op een OpenStreetMap-kaart. De kleur is de hoogte, helikopters hebben een eigen symbool, en bij vliegvelden staan de aanvliegroutes (het verlengde van de landingsbanen, `src/data/runways.json` uit OurAirports); een route licht op als er een vliegtuig op vliegt.

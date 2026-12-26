@@ -73,6 +73,41 @@ assert.equal(sigs.length, 1);
 assert.ok(Math.abs(sigs[0].width - 1.536e6) < 20e3, `DAB width ${sigs[0].width}`);
 assert.equal(identify(sigs[0].hz, sigs[0].width, channelAt).name, 'DAB+ kanaal 12C');
 
+// Waterfall: one row per pass, kept by frequency; quick passes share a row.
+const v4 = new SweepView(canvas, labels);
+v4.setRange(430e6, 450e6);
+const at = (row, hz) => {
+  const i = Math.round((hz - v4.start) / BIN_HZ);
+  return row.hops.get(Math.floor(i / USED_BINS))?.map((l) => l[Math.floor((i % USED_BINS) / (USED_BINS / l.length))]);
+};
+const realNow = Date.now;
+let clock = realNow();
+Date.now = () => clock;
+pass(v4, [ham]);
+clock += 1000;
+pass(v4, [ham, pmr]);
+clock += 100;
+pass(v4, [ham]); // within 250 ms: joins the previous row
+assert.equal(v4.rows.length, 2, 'two rows');
+assert.ok(v4.rows[0].t > v4.rows[1].t, 'newest first');
+const [now4, old4] = [at(v4.rows[0], pmr.hz), at(v4.rows[1], pmr.hz)];
+for (let l = 0; l < 3; l++) assert.ok(now4[l] - old4[l] > 40, `PMR stays in the newest row only (level ${l})`);
+// Zoomed in: only those hops are measured, the rest of the row stays empty.
+clock += 1000;
+v4.setView(438e6, 439e6);
+v4.putHop(v4.hopIndex(438.5e6), hop(v4, v4.hopIndex(438.5e6), [ham]));
+assert.equal(v4.rows.length, 3);
+assert.equal(at(v4.rows[0], pmr.hz), undefined);
+// Old rows are dropped, and another range starts empty.
+for (let i = 0; i < 400; i++) {
+  clock += 1000;
+  v4.putHop(4, hop(v4, 4));
+}
+assert.ok(v4.rows.length >= 200 && v4.rows.length <= 300, `rows kept: ${v4.rows.length}`);
+v4.setRange(87.5e6, 108e6);
+assert.equal(v4.rows.length, 0);
+Date.now = realNow;
+
 // Names and buttons.
 const name = (hz, w = 10e3) => identify(hz, w, channelAt);
 assert.equal(name(1090e6).action.what, 'planes');

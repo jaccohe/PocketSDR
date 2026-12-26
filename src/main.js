@@ -1483,7 +1483,7 @@ const DEFAULT_STEP = { WBFM: 100000, NBFM: 12500, AM: 10000, USB: 1000, LSB: 100
 
 // ---------- Band sweep ----------
 
-const sweepView = new SweepView($('sweepCanvas'), $('sweepLabels'));
+const sweepView = new SweepView($('sweepCanvas'), $('sweepLabels'), $('sweepFall'));
 let sweeping = false;
 let sweepAbort = false;
 let sweepDone = null;
