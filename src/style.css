@@ -100,7 +100,9 @@ footer { padding: 1rem; }
 .readout strong { font-size: 1.2rem; }
 .zoom-buttons { display: flex; gap: .3rem; flex-shrink: 0; }
 .zoom-buttons .secondary { min-width: 2.75rem; padding: .5rem .7rem; }
-#sweepCanvas { height: 300px; touch-action: none; }
+#sweepCanvas { height: 260px; touch-action: none; }
+/* pan-y: swiping up and down over the waterfall still scrolls the page. */
+#sweepFall { height: 190px; touch-action: pan-y; }
 .progress { height: 3px; background: var(--panel); margin: 0 0 .25rem; }
 #sweepProgress { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .transport .secondary:disabled { opacity: .45; }
