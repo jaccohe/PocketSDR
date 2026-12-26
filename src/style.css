@@ -105,6 +105,9 @@ footer { padding: 1rem; }
 #sweepFall { height: 190px; touch-action: pan-y; }
 .progress { height: 3px; background: var(--panel); margin: 0 0 .25rem; }
 #sweepProgress { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+#sweepGallery img { object-fit: cover; object-position: bottom; }
+#sweepDialog .row-buttons { margin-top: .6rem; }
+#sweepShare, #sweepSave { flex: 1 1 0; }
 .transport .secondary:disabled { opacity: .45; }
 .range-inputs { grid-column: span 2; display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
 .readout .channel { color: #96e696; font-size: .85rem; }

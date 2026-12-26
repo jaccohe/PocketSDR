@@ -10,6 +10,7 @@ import { noise, sum, tone, modulateFM as fmAt, modulateAM as amAt, wbfmSignal } 
 import { Scope } from './scope.js';
 import { Sweeper, SweepView, SWEEP_RATE, HOP_HZ, BANDS, guessMode, channelAt } from './sweep.js';
 import { identify } from './sweep-id.js';
+import { bindSweepPictures } from './ui/sweep-pictures.js';
 import { ChannelScanner, PLANS, MODE_BW, planTuning, channelName } from './scanner.js';
 import { AirScanner, AIRSCAN_RATE, PROBE_HIGH, PROBE_LOW, isCopy, pickCenter } from './airscan.js';
 import { loadSettings, saveSettings, loadPresets, savePresets } from './storage.js';
@@ -1552,11 +1553,11 @@ async function startSweep(range) {
     sweepView.baseline = loadBaseline(sweepView.rangeKey());
   }
   try {
-    // Only the hops that are visible are measured: zoom in and the sweep follows.
-    let n = sweepView.hopIndex(sweepView.viewStart);
+    // Normally only the hops on screen are measured: zoom in and the sweep
+    // follows. With followView off every pass covers the whole range.
+    let [n] = sweepView.passHops();
     while (!sweepAbort && radio.isPlaying()) {
-      const first = sweepView.hopIndex(sweepView.viewStart);
-      const last = sweepView.hopIndex(sweepView.viewStop - 1);
+      const [first, last] = sweepView.passHops();
       if (n < first || n > last) n = first;
       const center = Math.round(sweepView.hopCenter(n));
       await radio.setFrequency(center);
@@ -1618,6 +1619,28 @@ function showSweepReadout(hz, level) {
   if (ch) $('sweepReadout').querySelector('.channel').textContent = ch.text;
   showSweepInfo(id, sig);
   updateSweepButtons();
+}
+
+/** What the sweep shows now (spectrum and waterfall, as zoomed) as a PNG with its details, or null. */
+async function sweepPicture() {
+  if (!sweepView.data?.some(Number.isFinite)) {
+    setStatus('Start eerst een sweep, dan is er een plaatje van te maken.', true);
+    return null;
+  }
+  const now = new Date();
+  const mhz = (hz) => (hz / 1e6).toLocaleString('nl-NL', { maximumFractionDigits: 3 });
+  const range = `${mhz(sweepView.viewStart)}–${mhz(sweepView.viewStop)} MHz`;
+  const band = BANDS.find((b) => b.id === $('sweepBand').value);
+  const title = band && band.id !== 'custom' ? `${band.name} · ${range}` : range;
+  const when = now.toLocaleString('nl-NL', { dateStyle: 'long', timeStyle: 'short' });
+  const lines = [`PocketSDR · ${when}${demo ? ' · demo' : ''}`];
+  if (selectedHz !== null && selectedHz >= sweepView.viewStart && selectedHz <= sweepView.viewStop) {
+    lines.push(`Rode lijn: ${mhz(selectedHz)} MHz · ${$('sweepInfoName').textContent}`);
+  }
+  const blob = await new Promise((r) => sweepView.picture(title, lines).toBlob(r, 'image/png'));
+  const two = (v) => String(v).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
+  return { time: now.getTime(), title, name: `sweep-${stamp}.png`, demo, blob };
 }
 
 /** The card under the sweep: what the tapped signal probably is, and a button that fits it. */
@@ -1890,12 +1913,19 @@ function bindSweepUi() {
   $('zoomOut').addEventListener('click', () => sweepView.zoom(0.5, selectedHz ?? undefined));
   $('zoomAll').addEventListener('click', () => sweepView.zoomAll());
   $('listenHere').addEventListener('click', listenHere);
+  bindSweepPictures({ make: sweepPicture, setStatus });
   $('sweepAction').addEventListener('click', sweepAction);
   bindSweepTop();
   $('sweepPeak').addEventListener('change', () => {
     sweepView.peakHold = $('sweepPeak').checked;
     if (sweepView.peakHold) sweepView.clearPeak();
     sweepView.dirty = true;
+  });
+  $('sweepFollow').checked = settings.sweepFollow ?? true;
+  sweepView.followView = $('sweepFollow').checked;
+  $('sweepFollow').addEventListener('change', () => {
+    settings.sweepFollow = sweepView.followView = $('sweepFollow').checked;
+    saveSettings(settings);
   });
   sweepView.onSelect = showSweepReadout;
 }

@@ -244,10 +244,18 @@
       <button id="sweepStart" class="primary">▶ Start sweep</button>
       <button id="listenHere" class="secondary" disabled>🎧 Luister hier</button>
     </section>
+    <section class="transport">
+      <button id="sweepShare" class="secondary">📤 Deel plaatje</button>
+      <button id="sweepSave" class="secondary">💾 Bewaar</button>
+    </section>
     <section class="sweep-top">
       <h3>Sterkste signalen</h3>
       <ol id="sweepTop" class="sweep-top-list"></ol>
       <p id="sweepNewNote" class="hint"></p>
+    </section>
+    <section id="sweepSaved" class="sweep-top" hidden>
+      <h3>Bewaarde sweeps <span id="sweepSavedCount" class="hint"></span></h3>
+      <ul id="sweepGallery" class="iss-gallery"></ul>
     </section>
     <section class="controls">
       <label>Bereik
@@ -258,11 +266,12 @@
         <label>Tot (MHz)<input id="sweepTo" type="number" inputmode="decimal" min="24" max="1766" step="0.1"></label>
       </div>
       <label class="check"><input id="sweepRepeat" type="checkbox" checked> Blijven herhalen</label>
+      <label class="check"><input id="sweepFollow" type="checkbox" checked> Ingezoomd alleen meten wat in beeld is</label>
       <label class="check"><input id="sweepPeak" type="checkbox"> Piek vasthouden (oranje lijn)</label>
     </section>
     <footer>
-      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,8 MHz over het bereik en plakt de stukken aan elkaar. Hij meet alleen wat in beeld is: zoom in en hij ververst dat stuk veel vaker. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek: de app zegt wat het waarschijnlijk is en geeft een knop die erbij past, of kies <em>Luister hier</em>. Signalen die er bij de vorige sweep nog niet waren krijgen een groen <em>nieuw</em>-label.</p>
-      <p class="hint">De waterval onder het spectrum laat zien wat er eerder was: elke ronde is een regel, de nieuwste bovenaan, met links de tijd. Je kunt er net zo in zoomen, schuiven en tikken, ook op een signaal dat alweer weg is. Donkere stukken zijn in die ronde niet gemeten (ze waren toen niet in beeld).</p>
+      <p class="hint">Een RTL-SDR ziet maar ~2 MHz tegelijk. De sweep springt in stappen van 1,8 MHz over het bereik en plakt de stukken aan elkaar. Hij meet alleen wat in beeld is: zoom in en hij ververst dat stuk veel vaker. Zet <em>Ingezoomd alleen meten wat in beeld is</em> uit om altijd het hele bereik te blijven meten; dan krijgt de waterval geen gaten, maar ververst een ingezoomd stuk niet sneller. Knijp of scroll om in te zoomen, sleep om te schuiven, dubbeltik om snel in te zoomen. Tik op een piek: de app zegt wat het waarschijnlijk is en geeft een knop die erbij past, of kies <em>Luister hier</em>. Signalen die er bij de vorige sweep nog niet waren krijgen een groen <em>nieuw</em>-label.</p>
+      <p class="hint">De waterval onder het spectrum laat zien wat er eerder was: elke ronde is een regel, de nieuwste bovenaan, met links de tijd. Je kunt er net zo in zoomen, schuiven en tikken, ook op een signaal dat alweer weg is. Donkere stukken zijn in die ronde niet gemeten (ze waren toen niet in beeld). Met <em>Deel plaatje</em> deel je wat er nu in beeld staat als plaatje, met <em>Bewaar</em> blijft het in de app staan, om later terug te kijken, te delen of als bestand op te slaan; tik eerst op <em>Alles</em> voor de hele band.</p>
       <p class="hint">Zonder dongle (of op een iPhone) loopt de sweep over de demo-zenders.</p>
     </footer>
   </div>
@@ -523,6 +532,19 @@
       <button id="ismDlgUnit" class="secondary" hidden>°F</button>
       <button id="ismDlgName" class="secondary">✏️ Naam geven</button>
       <button id="ismDlgForget" class="secondary">Vergeten</button>
+    </div>
+  </dialog>
+
+  <dialog id="sweepDialog" class="sheet">
+    <div class="sheet-head">
+      <h2>Bewaarde sweep</h2>
+      <button id="sweepDlgClose" class="secondary" aria-label="Sluiten">✕</button>
+    </div>
+    <img id="sweepDlgImg" class="iss-full" alt="">
+    <div class="row-buttons">
+      <button id="sweepDlgShare" class="secondary">📤 Deel</button>
+      <button id="sweepDlgFile" class="secondary">⤓ Als bestand</button>
+      <button id="sweepDlgDelete" class="secondary">Verwijder</button>
     </div>
   </dialog>
 
