@@ -29,7 +29,7 @@ function makeDecoder() {
     onGap: (seconds) => post({ type: 'gap', seconds }),
     onStatus: (status) => post({ type: 'status', status: { ...status, load } }),
     onDls: (text) => post({ type: 'dls', text }),
-    onClock: (clock) => post({ type: 'clock', clock: { ...clock, at: Date.now() } }),
+    onClock: (clock) => post({ type: 'clock', clock }),
     onSlide: (slide) => post({ type: 'slide', slide }),
   });
 }
@@ -87,7 +87,7 @@ onmessage = (e) => {
         I[i] = (m.I[i] - 128) / 128;
         Q[i] = (m.Q[i] - 128) / 128;
       }
-      decoder.process(I, Q);
+      decoder.process(I, Q, m.at);
       busy += performance.now() - t0;
       signal += (n / DAB_RATE) * 1000;
       if (signal >= 1000) {

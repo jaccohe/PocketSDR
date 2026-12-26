@@ -1,7 +1,8 @@
 // Time signals: DCF77 (77.5 kHz), the clock in DAB (FIG 0/10) and in RDS (group 4A).
 import { Dcf77Receiver, dcf77Signal, encodeMinute, decodeMinute, centralOffset, DCF77_CENTER, DCF77_FREQ, DCF77_RATE } from '../src/dcf77.js';
 import { FicDecoder } from '../src/dab/fic.js';
-import { clockFig } from '../src/dab/modulator.js';
+import { DabModulator, clockFig } from '../src/dab/modulator.js';
+import { DabDecoder } from '../src/dab/decoder.js';
 import { RdsDecoder, clockGroup, rdsSignal, stationGroups } from '../src/rds.js';
 
 let fail = 0;
@@ -130,6 +131,31 @@ check('noise only: no time', r.got.length === 0, `SNR ${r.status.snr.toFixed(0)}
   got.length = 0;
   for (const s of [30, 45, 60, 75]) fib(short(Date.UTC(2026, 11, 25, 13, 37, s)));
   check('DAB: short form is exact when the minute changes', got.map((c) => c.exact).join() === 'false,false,true,false' && got[2].utc === Date.UTC(2026, 11, 25, 13, 38), got.map((c) => `${iso(c.utc).slice(11, 19)}${c.exact ? '!' : ''}`).join(' '));
+}
+
+// From antenna to time: blocks of 1/8 s as the dongle delivers them.
+{
+  const RATE = 2_048_000;
+  const start = Date.UTC(2026, 11, 26, 10, 7, 40);
+  let frames = 0;
+  const mod = new DabModulator({ eid: 0x8fff, label: 'Klok', services: [{ sid: 0x8201, label: 'Een', pty: 1, subch: 1, start: 0, size: 72, level: 2, nextFrame: () => new Uint8Array(288) }], clock: () => start + frames * 96 });
+  const N = 20 * 196_608;
+  const re = new Float32Array(N);
+  const im = new Float32Array(N);
+  for (; frames < 20; frames++) {
+    const f = mod.frame();
+    re.set(f.re, frames * 196_608);
+    im.set(f.im, frames * 196_608);
+  }
+  let wall = 0;
+  const got = [];
+  const dec = new DabDecoder({ onClock: (c) => got.push({ error: c.at - c.utc, waited: wall - c.utc }) });
+  for (let o = 70_000; o + 256_000 <= N; o += 256_000) {
+    wall = start + ((o + 256_000) / RATE) * 1000;
+    dec.process(re.subarray(o, o + 256_000), im.subarray(o, o + 256_000), wall);
+  }
+  const worst = Math.max(...got.map((g) => Math.abs(g.error)));
+  check('DAB: time stamped at the frame it came in', got.length > 5 && worst < 5, `${got.length} times, worst ${worst.toFixed(1)} ms; decoded ${Math.min(...got.map((g) => g.waited)).toFixed(0)}-${Math.max(...got.map((g) => g.waited)).toFixed(0)} ms later, the first ${got[0]?.waited.toFixed(0)} ms`);
 }
 
 // ---------- RDS ----------

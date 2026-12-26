@@ -59,7 +59,7 @@ Op het tabblad **Radio** → 🕐 Tijd zoekt de app de juiste tijd op en laat zi
 
 - **DCF77** (77,5 kHz): de Duitse tijdzender waar radioklokken op lopen. De app zoekt de draaggolf, volgt de secondepulsen en leest elke minuut de tijd; alles wat niet klopt (pariteit, weekdag bij datum) wordt weggegooid en de volgende minuut bevestigt de vorige. De tuner kan niet zo laag: een RTL-SDR Blog V4 gebruikt zijn eigen omzetter, andere dongles direct sampling (Q-ingang, zoals op de V3). Dit ligt onder het bereik waar de dongles voor gemaakt zijn; reken op een ferriet- of loopantenne.
 - **FM-radio**: de RDS-kloktijd (groep 4A), elke hele minuut.
-- **DAB+**: de datum en tijd uit de FIC (FIG 0/10).
+- **DAB+**: de datum en tijd uit de FIC (FIG 0/10). De multiplexer zet zijn eigen klok in het signaal en de zendmasten zenden dat later uit, dus deze tijd loopt vaak achter (1,6 s gemeten op een echt ensemble). De app toont hem daarom als "ongeveer".
 
 Test: `npm run test:time` (nagebootste DCF77-zender met ruis, afstemfout en gemiste samples; `CN0=30,26` probeert andere signaalsterktes). Nog niet getest met een echte ontvangst van DCF77.
 
