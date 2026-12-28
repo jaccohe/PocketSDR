@@ -36,8 +36,10 @@ export class Scope {
     this.center = 100e6;
     this.rate = 1.024e6;
     this.bandwidth = 150e3;
-    // Where the demodulator listens, in Hz from the centre of the view.
+    // Where the demodulator listens, in Hz from the centre of the view (null: nowhere).
     this.marker = 0;
+    // Height of one waterfall row in canvas pixels.
+    this.rowHeight = 1;
     this.smoothed = null;
     this.floor = null;
     this.onTap = null;
@@ -222,15 +224,17 @@ export class Scope {
     const b0 = this.lo * n;
     const bn = span * n;
     // Passband of the demodulator, centred on the tuned frequency.
-    const cx = ((0.5 + this.marker / this.rate - this.lo) / span) * w;
-    const bwPx = (this.bandwidth / this.rate / span) * w;
-    ctx.fillStyle = 'rgba(80,160,255,0.15)';
-    ctx.fillRect(cx - bwPx / 2, 0, bwPx, h);
-    ctx.strokeStyle = 'rgba(255,80,80,0.8)';
-    ctx.beginPath();
-    ctx.moveTo(cx, 0);
-    ctx.lineTo(cx, h);
-    ctx.stroke();
+    if (this.marker !== null) {
+      const cx = ((0.5 + this.marker / this.rate - this.lo) / span) * w;
+      const bwPx = (this.bandwidth / this.rate / span) * w;
+      ctx.fillStyle = 'rgba(80,160,255,0.15)';
+      ctx.fillRect(cx - bwPx / 2, 0, bwPx, h);
+      ctx.strokeStyle = 'rgba(255,80,80,0.8)';
+      ctx.beginPath();
+      ctx.moveTo(cx, 0);
+      ctx.lineTo(cx, h);
+      ctx.stroke();
+    }
 
     // Trace: take the max of the bins that fall in each pixel column.
     ctx.beginPath();
@@ -254,8 +258,9 @@ export class Scope {
 
     // Waterfall: scroll down one row and paint the newest row on top.
     const fw = this.fall.width;
+    const rh = this.rowHeight;
     const fctx = this.fallCtx;
-    fctx.drawImage(this.fall, 0, 0, fw, this.fall.height - 1, 0, 1, fw, this.fall.height - 1);
+    fctx.drawImage(this.fall, 0, 0, fw, this.fall.height - rh, 0, rh, fw, this.fall.height - rh);
     const px = this.row.data;
     for (let x = 0; x < fw; x++) {
       const a = Math.min(n - 1, Math.floor(b0 + (x / fw) * bn));
@@ -276,6 +281,6 @@ export class Scope {
       px[x * 4 + 2] = this.lut[k + 2];
       px[x * 4 + 3] = 255;
     }
-    fctx.putImageData(this.row, 0, 0);
+    for (let y = 0; y < rh; y++) fctx.putImageData(this.row, 0, y);
   }
 }

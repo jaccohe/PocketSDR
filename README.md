@@ -16,6 +16,7 @@ Geen hardware bij de hand? Tik op **Demo**: dan draait de app op gesimuleerde ze
 
 - Breedband FM met stereo-detectie, smalband FM, AM, USB/LSB en CW
 - Spectrum en waterval (1,024 MHz breed), tik om af te stemmen. Knijp om in te zoomen, sleep om te schuiven, dubbeltik voor alles; ⛶ zet de waterval op volledig scherm (liggend)
+- Spectrum als pop-up: tik rechtsboven op wat de dongle nu doet, op elk tabblad en bij elke functie (ook scanner, kaart en meldingen). Bij de sweep en het zoeken naar zenders gaat die knop naar het tabblad zelf
 - Automatische of handmatige versterking, squelch, ppm-correctie, bias-tee
 - Bewaarde zenders en instellingen (lokaal op het toestel)
 - Scherm blijft aan tijdens ontvangst (Android pauzeert web-apps op de achtergrond)
