@@ -519,6 +519,11 @@ async function stopJob(keepRadio = false) {
   }
 }
 
+/** Waits out a restart by setRateAndFrequency, which would undo a stop. */
+async function settled() {
+  while (restarting) await new Promise((r) => setTimeout(r, 20));
+}
+
 /**
  * Changes sample rate and frequency while running. The simulated dongle
  * garbles its samples after a rate change, so the demo restarts instead.
@@ -635,7 +640,8 @@ async function listenAir(f) {
 async function stopAir() {
   if (!air.current) return;
   endAir();
-  if (radio?.isPlaying() && !air.hopping) await radio.stop();
+  await settled();
+  if (radio?.isPlaying()) await radio.stop();
 }
 
 /** In a silence, look at 1090 MHz for a moment so the map stays up to date. */
@@ -1021,8 +1027,9 @@ function endMarine() {
 }
 
 async function stopMarine(keepShips) {
-  if (!marine.active || marine.hopping) return;
+  if (!marine.active) return;
   endMarine();
+  await settled();
   if (!radio?.isPlaying()) return;
   if (keepShips) await startJob('ais');
   else await radio.stop();
@@ -1125,13 +1132,23 @@ function strengthStation() {
   return { ...st, lo: -bw / 2, hi: bw / 2 };
 }
 
+let strengthStarted = false; // the radio plays only because measuring started it
+
+/** The Stop button: also stops the radio, unless you were already listening. */
+async function stopStrength() {
+  app.strength.stop();
+  if (strengthStarted && !job && strengthStation()) await radio.stop();
+}
+
 /** Makes the dongle listen to a station (a DAB+ ensemble may keep playing). */
 async function prepareStrength() {
+  strengthStarted = false;
   if (finding) {
     setStatus('Er wordt nog naar zenders gezocht. Wacht daar even op.', true);
     return false;
   }
   if (strengthStation()) return true;
+  strengthStarted = true;
   endAir();
   endMarine();
   if (sweeping) await stopSweepAndWait();
@@ -1161,6 +1178,7 @@ app.strength = bindStrength(app, {
   playing: () => !!radio?.isPlaying(),
   applyGain,
 });
+app.stopStrength = stopStrength;
 
 // ---------- Recording ----------
 
@@ -1488,6 +1506,7 @@ const sweepView = new SweepView($('sweepCanvas'), $('sweepLabels'), $('sweepFall
 let sweeping = false;
 let sweepAbort = false;
 let sweepDone = null;
+let sweepKeepRadio = false; // something else takes over the dongle after the sweep
 let selectedHz = null;
 
 function sweepRange() {
@@ -1535,6 +1554,7 @@ async function startSweep(range) {
   }
   sweeping = true;
   sweepAbort = false;
+  sweepKeepRadio = false;
   let finished;
   sweepDone = new Promise((r) => (finished = r));
   updateSweepButtons();
@@ -1575,14 +1595,14 @@ async function startSweep(range) {
     sweepView.hop = null;
     sweepView.dirty = true;
     $('sweepProgress').style.width = '0';
-    if (radio.isPlaying()) {
-      await radio.setOptions({});
-      await radio.setSampleRate(SAMPLE_RATE);
-      await applyGain();
-      await rxTune(settings.frequency);
-      demodulator.setVolume(settings.volume / 100);
-      setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
-    }
+    // Stop is stop: the radio doesn't start playing by itself.
+    if (!sweepKeepRadio && radio.isPlaying()) await radio.stop();
+    await radio.setOptions({});
+    await radio.setSampleRate(SAMPLE_RATE);
+    await applyGain();
+    await rxTune(settings.frequency);
+    demodulator.setVolume(settings.volume / 100);
+    if (radio.isPlaying()) setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
     sweeping = false;
     updateSweepButtons();
     finished();
@@ -1595,7 +1615,9 @@ function stopSweep() {
   sweeper?.cancel();
 }
 
+/** Ends the sweep for something else that wants the dongle: it keeps running. */
 async function stopSweepAndWait() {
+  sweepKeepRadio = true;
   stopSweep();
   await sweepDone;
 }
@@ -2106,13 +2128,18 @@ function endScan() {
   updateScanUi();
 }
 
-/** Stop scanning and put the receiver back the way it was. */
-async function stopScan() {
+/** Stop scanning. `keepRadio` returns the dongle to the receiver, otherwise it stops. */
+async function stopScan(keepRadio = true) {
   if (!scanning) return;
   endScan();
   if (radio?.isPlaying()) {
-    await rxTune(settings.frequency, SAMPLE_RATE);
+    if (!keepRadio) {
+      await radio.stop();
+      await radio.setSampleRate(SAMPLE_RATE);
+    }
+    await rxTune(settings.frequency, keepRadio ? SAMPLE_RATE : undefined);
     demodulator.setVolume(settings.volume / 100);
+    if (!keepRadio) return;
     setStatus(demo ? 'Demo actief (geen hardware)' : 'Ontvangen');
   }
 }
@@ -2268,7 +2295,7 @@ function bindScanUi() {
     $('volume').value = $('scanVolume').value;
     $('volume').dispatchEvent(new Event('input'));
   });
-  $('scanStart').addEventListener('click', () => (scanning ? stopScan() : startScan()));
+  $('scanStart').addEventListener('click', () => (scanning ? stopScan(false) : startScan()));
   $('scanRecord').checked = !!prefs.record;
   $('scanRecord').addEventListener('change', () => {
     prefs.record = $('scanRecord').checked;
@@ -2409,11 +2436,12 @@ function stationPs(all) {
   return best.trim();
 }
 
-async function findStations() {
+async function findStations(keepRadio = false) {
   if (finding) {
     findAbort = true;
     return;
   }
+  const wasOn = activity()?.tab === 'rx' && !job;
   endAir();
   endMarine();
   if (sweeping) await stopSweepAndWait();
@@ -2477,7 +2505,13 @@ async function findStations() {
     if (radio.isPlaying()) {
       await radio.setOptions({});
       await applyGain();
-      await rxTune(settings.frequency, SAMPLE_RATE);
+      // Back to the station that was playing. Stopped, or nothing played: off.
+      const off = !keepRadio && (findAbort || !wasOn);
+      if (off) {
+        await radio.stop();
+        await radio.setSampleRate(SAMPLE_RATE);
+      }
+      await rxTune(settings.frequency, off ? undefined : SAMPLE_RATE);
       rds.reset();
       rds.tunedTo = settings.frequency;
       demodulator.setVolume(settings.volume / 100);
@@ -2498,7 +2532,8 @@ rds.onClock = ({ utc }) => {
 
 /**
  * Finds a station that sends the time and waits for it: once a minute, as the
- * minute begins. Returns what to tell the user.
+ * minute begins. Returns what to tell the user. stopped() is 'button' after a
+ * tap on Stop, true when something else ended the search.
  */
 app.findFmClock = async (say, stopped) => {
   const wasOn = !!radio?.isPlaying() && !job && !scanning && !sweeping;
@@ -2511,7 +2546,7 @@ app.findFmClock = async (say, stopped) => {
       if (stopped()) findAbort = true;
     }, 100);
     try {
-      await findStations();
+      await findStations(true);
     } finally {
       clearInterval(poll);
     }
@@ -2566,7 +2601,7 @@ app.findFmClock = async (say, stopped) => {
   if (!taken && radio?.isPlaying()) {
     applyMode(before.mode);
     await tune(before.hz);
-    if (!wasOn) await radio.stop();
+    if (!wasOn || stopped() === 'button') await radio.stop();
   }
   if (!job && !scanning && !sweeping) demodulator.setVolume(settings.volume / 100);
   return result;
@@ -2816,7 +2851,7 @@ function bindUi() {
     saveSettings(settings);
   });
 
-  $('findStations').addEventListener('click', findStations);
+  $('findStations').addEventListener('click', () => findStations());
   $('foundSave').addEventListener('click', saveFound);
   restoreFound();
   $('foundClose').addEventListener('click', () => {

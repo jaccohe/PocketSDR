@@ -509,7 +509,7 @@ export function bindMapTab(app) {
   app.strength.onChange(() => updateButton());
   $('mapStart').addEventListener('click', async () => {
     if (kind === 'strength') {
-      if (app.strength.active) app.strength.stop();
+      if (app.strength.active) await app.stopStrength();
       else await app.strength.start();
     } else if (kind === 'ships' && app.marine.active) await app.marine.off();
     else if (app.job === jobId()) await app.stopJob(false);
