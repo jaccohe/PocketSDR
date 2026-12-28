@@ -143,8 +143,8 @@ export function bindDab(app) {
       if (!scanAbort && found.length) ensembles = ensembles.filter((e) => found.some((f) => f.hz === e.hz));
       save();
       renderList();
-      // Back to what was playing, or stop.
-      if (current && wasSid !== null) play(current.hz, current.sid);
+      // Back to what was playing. Stopped, or nothing played: off.
+      if (!scanAbort && current && wasSid !== null) play(current.hz, current.sid);
       else stop();
     }
   }

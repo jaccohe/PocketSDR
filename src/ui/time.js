@@ -152,7 +152,7 @@ export function bindTime(app) {
 
   async function search(kind, run) {
     if (busy === kind) {
-      abort = true;
+      abort = 'button';
       return;
     }
     await stopSearch();
