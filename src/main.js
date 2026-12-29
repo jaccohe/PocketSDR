@@ -45,6 +45,7 @@ import { bindSpace } from './ui/space.js';
 import { bindWeather } from './ui/weather.js';
 import { bindAcars } from './ui/acars-panel.js';
 import { bindTime } from './ui/time.js';
+import { SpectrumTap, arrangeBins, bindSpectrumPopup } from './ui/spectrum-popup.js';
 import { Dcf77Receiver, dcf77Demo, demoClock, DCF77_CENTER, DCF77_RATE } from './dcf77.js';
 import { DirectSampling } from '@jtarrio/webrtlsdr/rtlsdr.js';
 import { DabReceiver } from './dab/receiver.js';
@@ -88,6 +89,7 @@ const sstv = new SstvReceiver();
 const srd = new SrdReceiver();
 const dcf77 = new Dcf77Receiver();
 const dab = new DabReceiver();
+const specTap = new SpectrumTap(); // the spectrum pop-up
 dab.player.setVolume(settings.volume / 100);
 const JOBS = {
   // Fewer, larger USB transfers for DAB: a busy moment on the page then doesn't
@@ -291,7 +293,7 @@ async function buildRadio(useDemo) {
     },
   };
   // The scanner and decoders go first: the demodulator works on the samples in place.
-  radio = new Radio(provider, CompositeReceiver.of(app.strength.meter, scanner, marineScanner, airScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, sstv, dcf77, dab, lrpt, listen, sweeper));
+  radio = new Radio(provider, CompositeReceiver.of(specTap, app.strength.meter, scanner, marineScanner, airScanner, digital, adsb, ais, aprs, p2000, pocsag, sonde, acars, ism, srd, sstv, dcf77, dab, lrpt, listen, sweeper));
   radio.addEventListener('radio', onRadioEvent);
   demodulator.addEventListener('stereo-status', (e) => {
     $('stereoBadge').classList.toggle('off', !e.detail);
@@ -438,6 +440,7 @@ function updateNow() {
   $('nowText').textContent = a ? (demo ? `Demo · ${a.text}` : a.text) : 'Uit';
   for (const [k, id] of Object.entries(TAB_IDS)) $(id).classList.toggle('live', a?.tab === k);
   updateBusyNotes(a);
+  specPopup.update();
 }
 
 /** On a tab that doesn't own the dongle: say what starting here will interrupt. */
@@ -1179,6 +1182,33 @@ app.strength = bindStrength(app, {
   applyGain,
 });
 app.stopStrength = stopStrength;
+
+// ---------- Spectrum pop-up ----------
+
+/** What you hear now, for the marker in the pop-up, or null (decoders use the whole view). */
+function heardNow() {
+  if (job || sweeping || finding) return null;
+  if (flight.active) return airScanner.channel && { hz: airScanner.channel.hz, bandwidth: bandwidthFor('AM') };
+  if (marine.active) return marine.current && { hz: marine.current.hz, bandwidth: 10_000 };
+  if (scanning) {
+    if (scanner.current === null) return null;
+    const plan = currentPlan();
+    return { hz: plan.channels[scanner.current].hz, bandwidth: MODE_BW[scanModeFor(plan)] };
+  }
+  return { hz: settings.frequency, bandwidth: scope.bandwidth, centred: true };
+}
+
+const specPopup = bindSpectrumPopup({
+  tap: specTap,
+  state() {
+    const a = activity();
+    if (!a) return null;
+    const listen = heardNow();
+    return { text: a.text, tabName: $(TAB_IDS[a.tab]).textContent.trim(), listen, tune: !!listen?.centred && !air.current };
+  },
+  onTune: tuneToStep,
+  openTab: () => showTab(activity()?.tab ?? 'rx'),
+});
 
 // ---------- Recording ----------
 
@@ -1929,7 +1959,12 @@ function bindSweepUi() {
   sweepView.data = null;
 
   for (const [k, id] of Object.entries(TAB_IDS)) $(id).addEventListener('click', () => showTab(k));
-  $('now').addEventListener('click', () => showTab(activity()?.tab ?? 'rx'));
+  $('now').addEventListener('click', () => {
+    const a = activity();
+    // The sweep and the station search hop too fast for a live picture.
+    if (!a || sweeping || finding) showTab(a?.tab ?? 'rx');
+    else specPopup.open();
+  });
   $('sweepStart').addEventListener('click', () => (sweeping ? stopSweep() : startSweep()));
   $('zoomIn').addEventListener('click', () => sweepView.zoom(2, selectedHz ?? undefined));
   $('zoomOut').addEventListener('click', () => sweepView.zoom(0.5, selectedHz ?? undefined));
@@ -2868,10 +2903,13 @@ function bindUi() {
     renderPresets();
   });
 
-  scope.onTap = (hz) => {
-    const step = Number($('stepSize').value);
-    tune(Math.round(hz / step) * step);
-  };
+  scope.onTap = tuneToStep;
+}
+
+/** A tap on a spectrum: the nearest frequency on the chosen step. */
+function tuneToStep(hz) {
+  const step = Number($('stepSize').value);
+  tune(Math.round(hz / step) * step);
 }
 
 function restoreUi() {
@@ -2914,20 +2952,11 @@ function frame() {
     drawScanLevels();
   } else if (!$('rxView').hidden && radio?.isPlaying() && spectrum && !sweeping && !scanning && !job) {
     spectrum.getSpectrum(specBuf);
-    // FFT output has DC (the dongle's centre) at index 0. Hide its spike: it
-    // would look like a station next to yours.
-    const n = FFT_SIZE;
-    const fill = (specBuf[4] + specBuf[n - 4]) / 2;
-    for (let i = -3; i <= 3; i++) specBuf[(i + n) % n] = fill;
-    // Rotate so the frequency you listen to is in the middle; bins the dongle
-    // doesn't see (beyond its edge) are NaN, which the scope draws as blank.
-    const half = n / 2;
-    for (let j = 0; j < n; j++) {
-      const k = j - half + rxShiftBins; // bin relative to the dongle's centre
-      shifted[j] = k >= -half && k < half ? specBuf[(k + n) % n] : NaN;
-    }
+    // The frequency you listen to goes in the middle.
+    arrangeBins(specBuf, rxShiftBins, shifted);
     scope.draw(shifted);
   }
+  specPopup.draw();
   requestAnimationFrame(frame);
 }
 

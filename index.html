@@ -13,7 +13,7 @@
 <body>
   <header class="top">
     <h1><img src="./src/assets/logo.svg" alt="" class="logo">PocketSDR</h1>
-    <button id="now" class="now" title="Wat de dongle nu doet"><span class="dot"></span><span id="nowText">Uit</span></button>
+    <button id="now" class="now" title="Wat de dongle nu doet: tik voor het spectrum"><span class="dot"></span><span id="nowText">Uit</span></button>
   </header>
   <p id="status" class="status">Niet verbonden</p>
 
@@ -545,6 +545,23 @@
       <button id="sweepDlgShare" class="secondary">📤 Deel</button>
       <button id="sweepDlgFile" class="secondary">⤓ Als bestand</button>
       <button id="sweepDlgDelete" class="secondary">Verwijder</button>
+    </div>
+  </dialog>
+
+  <dialog id="specDialog" class="sheet" aria-labelledby="specTitle">
+    <div class="sheet-head">
+      <h2 id="specTitle">Spectrum</h2>
+      <button id="specClose" class="secondary" aria-label="Sluiten">✕</button>
+    </div>
+    <div class="scope">
+      <canvas id="specLine"></canvas>
+      <canvas id="specFall"></canvas>
+      <div id="specScale" class="scale"></div>
+    </div>
+    <p id="specInfo" class="hint"></p>
+    <p id="specHint" class="hint" hidden>Tik op het spectrum om af te stemmen.</p>
+    <div class="row-buttons">
+      <button id="specTab" class="secondary"></button>
     </div>
   </dialog>
 

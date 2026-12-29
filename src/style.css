@@ -57,6 +57,10 @@ button { cursor: pointer; touch-action: manipulation; }
 .scope canvas { display: block; width: 100%; cursor: crosshair; }
 #spectrum { height: 140px; }
 #waterfall { height: 180px; background: #05070d; }
+#specLine { height: 150px; }
+#specFall { height: min(220px, 30vh); background: #05070d; }
+#specDialog .scope { margin: .25rem -1rem .5rem; }
+#specTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scale { position: relative; height: 1.1rem; font-size: .7rem; color: var(--muted); }
 .scale span { position: absolute; transform: translateX(-50%); top: .1rem; }
 
